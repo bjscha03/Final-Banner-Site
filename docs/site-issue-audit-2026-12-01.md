@@ -43,7 +43,7 @@ November 21, 9:02:35 PM Eastern, `/google-ads-banner`: `Script error.` with no s
 ## Validation and review
 
 - Full `npm run build` passed: 24 Node checkout-release tests, 152 client checkout/recovery tests, 26 AI regression tests, generated-module checks, client/SSR builds and 20-route prerender verification.
-- Focused checkout, eligibility, wallet lifecycle, chunk recovery, bootstrap and issue-reporter tests.
+- The final checkout release gate passed 155 client tests. The broader checkout CI unit suite passed all 149 tests after replacing two source-text assertions with behavior tests for unavailable/disabled wallets, concurrent confirms and missing-phone recovery.
 - 61 server tests covering first-order eligibility, discount reservation, order rejection and Stripe payment/idempotency behavior.
 - Regression tests added to the build's checkout release gate so future deploys exercise these paths.
 - Repository-wide `tsc --noEmit` is blocked by pre-existing syntax errors in unchanged `src/components/design/BannerEditor.tsx` and `src/lib/auth-insecure.ts`. This PR does not claim a clean whole-repository type check.

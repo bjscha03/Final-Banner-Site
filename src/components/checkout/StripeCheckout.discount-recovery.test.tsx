@@ -209,7 +209,7 @@ it('does not submit an expired code through card checkout either', async () => {
   expect(mocks.stripe.createConfirmationToken).not.toHaveBeenCalled();
 });
 
-it('ignores a duplicate confirm callback while preflight is pending', async () => {
+it('ignores duplicate confirms and rejects a competing wallet while preflight is pending', async () => {
   let finishValidation!: (value: any) => void;
   vi.stubGlobal('fetch', vi.fn(() => new Promise(resolve => { finishValidation = resolve; })));
   await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={6063} onError={mocks.error} onSuccess={mocks.success} />));
@@ -217,8 +217,41 @@ it('ignores a duplicate confirm callback while preflight is pending', async () =
   let first!: Promise<void>;
   await act(async () => { first = mocks.onConfirm!(event, mocks.elements); });
   await act(async () => mocks.onConfirm!(event, mocks.elements));
+  const competing = walletEvent();
+  await act(async () => mocks.onConfirm!(competing, mocks.elements));
+  expect(competing.paymentFailed).toHaveBeenCalledOnce();
+  expect(event.paymentFailed).not.toHaveBeenCalled();
   expect(fetch).toHaveBeenCalledOnce();
   await act(async () => { finishValidation(response(200, { valid: false })); await first; });
   expect(event.paymentFailed).toHaveBeenCalledOnce();
   expect(mocks.elements.submit).not.toHaveBeenCalled();
+});
+
+it.each(['unavailable', 'disabled'])('releases an %s wallet once without creating a payment', async reason => {
+  const request = vi.fn(); vi.stubGlobal('fetch', request);
+  await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={6063}
+    disabled={reason === 'disabled'} onError={mocks.error} onSuccess={mocks.success} />));
+  const event = walletEvent();
+  await act(async () => mocks.onConfirm!(event, reason === 'unavailable' ? null : mocks.elements));
+  await act(async () => mocks.onConfirm!(event, mocks.elements));
+  expect(event.paymentFailed).toHaveBeenCalledOnce();
+  expect(request).not.toHaveBeenCalled();
+  expect(mocks.elements.submit).not.toHaveBeenCalled();
+  expect(mocks.stripe.createConfirmationToken).not.toHaveBeenCalled();
+});
+
+it('requests a missing wallet phone before any token or payment and exposes an accessible fallback', async () => {
+  const request = vi.fn(); vi.stubGlobal('fetch', request);
+  await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={6063}
+    onError={mocks.error} onSuccess={mocks.success} />));
+  const event = walletEvent(); event.billingDetails.phone = '';
+  await act(async () => mocks.onConfirm!(event, mocks.elements));
+  await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+  expect(event.paymentFailed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: 'invalid_payment_data' }));
+  expect(host.textContent).toContain('No payment was created.');
+  expect(host.querySelector<HTMLInputElement>('#stripe-wallet-phone')?.getAttribute('aria-invalid')).toBe('true');
+  expect(document.activeElement?.id).toBe('stripe-checkout-error');
+  expect(request).not.toHaveBeenCalled();
+  expect(mocks.elements.submit).not.toHaveBeenCalled();
+  expect(mocks.stripe.createConfirmationToken).not.toHaveBeenCalled();
 });

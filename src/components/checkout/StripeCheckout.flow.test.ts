@@ -111,13 +111,6 @@ describe('Stripe ConfirmationToken client flow', () => {
     expect(source).toContain('initialPollStartedForKeyRef.current === startupRecovery.checkoutKey');
   });
 
-  it('always releases a wallet sheet when Elements is unavailable or another payment is active', () => {
-    expect(source).toContain('if (!walletElements || busy) {');
-    expect(source).toContain("failWallet({ reason: 'fail', message })");
-    expect(source).toContain('Another payment is already being securely verified. Check its status before trying again.');
-    expect(source).toContain('Secure payment fields are not ready. Close the wallet and try again.');
-    expect(source).toContain('Restoring and securely verifying your payment…');
-  });
 
   it('supplies the canonical shipping rate everywhere wallet address collection requires it', () => {
     expect(source).toContain('shippingAddressRequired: true');
@@ -162,19 +155,6 @@ describe('Stripe ConfirmationToken client flow', () => {
     expect(paymentOptionsSource).not.toContain('radios: false');
   });
 
-  it('stops before payment creation when a wallet omits its phone and focuses a safe fallback', () => {
-    const phoneGuard = source.indexOf('if (!isValidCheckoutPhone(submittedWalletCustomer.phone))');
-    const elementsSubmit = source.indexOf('withStripeStageTimeout(walletElements.submit())', phoneGuard);
-    const paymentStart = source.indexOf("await startPayment(event.expressPaymentType || 'wallet'", phoneGuard);
-
-    expect(phoneGuard).toBeGreaterThan(-1);
-    expect(elementsSubmit).toBeGreaterThan(phoneGuard);
-    expect(paymentStart).toBeGreaterThan(elementsSubmit);
-    expect(source).toContain("failWallet({ reason: 'invalid_payment_data', message })");
-    expect(source).toContain('walletPhoneRef.current?.focus()');
-    expect(source).toContain("validation.field === 'phone' && walletPhoneRequired");
-    expect(source).toContain('No payment was created.');
-  });
 
   it('applies a server canonical stale-cart quote and rotates before any fresh submit', () => {
     expect(source).toContain("payload?.error === 'STALE_CART_TOTAL'");
