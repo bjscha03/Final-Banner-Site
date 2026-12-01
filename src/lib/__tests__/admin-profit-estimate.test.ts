@@ -89,7 +89,7 @@ describe('admin supplier cost regressions', () => {
   });
 
   it.each([
-    { material: '18oz_double' }, { pole_pockets: 'true' }, { quantity: 0 }, { width_in: 0 },
+    { material: 'unknown' }, { pole_pockets: 'true' }, { quantity: 0 }, { width_in: 0 },
   ])('flags uncosted or incomplete banner configurations: %j', (extra) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(estimateOrderProfit(baseOrder([banner(extra as Partial<OrderItem>)])).needsReview).toBe(true);
@@ -98,6 +98,60 @@ describe('admin supplier cost regressions', () => {
 
   it('does not show profit when order items are missing', () => {
     expect(estimateOrderProfit(baseOrder([]))).toMatchObject({ needsReview: true, reviewReasons: ['Order items are missing'] });
+  });
+});
+
+describe('double-sided banner supplier costs', () => {
+  const double = (quantity = 1, extra: Partial<OrderItem> = {}): Partial<OrderItem> => ({
+    product_type: 'banner', width_in: 60, height_in: 36, material: '18oz_double',
+    quantity, line_total_cents: 10500 * quantity, ...extra,
+  });
+
+  it.each([1, 3])('calculates full cost and margin for %i banners with one shipping charge per line', (quantity) => {
+    const profit = estimateOrderProfit(baseOrder([double(quantity)]));
+    const productionCostCents = 6375 * quantity; // 15 sq ft × John's $4.25, both sides included.
+    const totalCostCents = productionCostCents + 1000;
+    const netProfitCents = 10500 * quantity - totalCostCents;
+    expect(profit).toMatchObject({ needsReview: false, reviewReasons: [], productionCostCents,
+      shippingCostCents: 1000, totalCostCents, netProfitCents });
+    expect(profit.marginPct).toBeCloseTo(netProfitCents / (10500 * quantity) * 100);
+    expect(profit.lines[0]).toMatchObject({ productLabel: 'Double-Sided Banner', reviewRequired: false,
+      unitCostCents: 6375, lineCostCents: productionCostCents });
+  });
+
+  it('uses discounted revenue for margin and charges shipping for each distinct double-sided line', () => {
+    const profit = estimateOrderProfit({ ...baseOrder([double(2), double(1)]), applied_discount_cents: 6300 });
+    expect(profit).toMatchObject({ needsReview: false, productionCostCents: 19125, shippingCostCents: 2000,
+      totalCostCents: 21125, retailSubtotalCents: 25200, netProfitCents: 4075 });
+    expect(profit.marginPct).toBeCloseTo(4075 / 25200 * 100);
+  });
+
+  it('includes existing finishing costs without multiplying setup or supplier shipping by quantity', () => {
+    const profit = estimateOrderProfit(baseOrder([double(2, {
+      line_total_cents: 30500, pole_pockets: 'top-bottom', rope_feet: 10, rope_pricing_mode: 'per_item',
+    })]));
+    expect(profit).toMatchObject({ needsReview: false, productionCostCents: 17750,
+      shippingCostCents: 1000, totalCostCents: 18750, netProfitCents: 11750 });
+    expect(profit.lines[0].addOnCosts).toEqual([
+      { label: 'Pole Pockets', costCents: 3000 }, { label: 'Rope', costCents: 2000 },
+    ]);
+  });
+
+  it.each([['13oz', 1875], ['15oz', 2625], ['18oz', 3375], ['mesh', 3660]] as const)(
+    'preserves the existing %s production cost', (material, productionCostCents) => {
+      expect(estimateOrderProfit(baseOrder([double(1, { material })]))).toMatchObject({
+        needsReview: false, productionCostCents, shippingCostCents: 1000,
+      });
+    },
+  );
+
+  it('still flags incomplete double-sided dimensions for review', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(estimateOrderProfit(baseOrder([double(1, { width_in: 0 })]))).toMatchObject({
+        needsReview: true, reviewReasons: ['Missing banner fields'], shippingCostCents: 1000,
+      });
+    } finally { warn.mockRestore(); }
   });
 });
 

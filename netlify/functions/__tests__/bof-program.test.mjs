@@ -255,10 +255,14 @@ describe("Financial rules use authoritative prices and supplier costs", () => {
     expect(r.capCents).toBe(1250 + 1410);
     expect(r.discountCents).toBe(2660);
   });
+  it("costs double-sided banners while retaining the referral margin guard", () => {
+    const result = evaluateCart([{ ...banner(), material: "18oz_double" }]);
+    expect(result.productionCents).toBe(4250);
+    expect(result.supplierShippingCents).toBe(1000);
+    expect(result.eligible).toBe(false);
+    expect(result.reason).toBe("BOF Cash is not available for this combination of products and offers.");
+  });
   it("rejects unknown supplier costs instead of assuming free production", () => {
-    expect(
-      evaluateCart([{ ...banner(), material: "18oz_double" }]).eligible,
-    ).toBe(false);
     expect(
       evaluateCart([
         {

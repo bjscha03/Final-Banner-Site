@@ -46,7 +46,7 @@ describe('unified banner printing choice', () => {
       page.button('Choose mesh');
       page.choose('double');
       expect(page.material()).toBe('18oz_double');
-      expect(page.container.textContent).toContain('$6.25/sq. ft. includes both sides');
+      expect(page.container.textContent).toContain('$7.00/sq. ft. includes both sides');
       expect(page.params().get('width')).toBe('48');
       expect(page.params().get('utm_source')).toBe('email');
       page.choose('single');

@@ -120,7 +120,7 @@ describe('atomic cart edit preview lifecycle', () => {
   it('switches printing in place while preserving exact artwork and repricing the same cart line', () => {
     const placement = readyPlacement();
     const quote = editedQuote(placement);
-    for (const [material, expectedUnit] of [['13oz', 9000], ['18oz_double', 11250], ['13oz', 9000]] as const) {
+    for (const [material, expectedUnit] of [['13oz', 9000], ['18oz_double', 12600], ['13oz', 9000]] as const) {
       useCartStore.getState().updateCartItem(existingItem.id, { ...quote, material });
       const items = useCartStore.getState().items;
       expect(items).toHaveLength(1);
