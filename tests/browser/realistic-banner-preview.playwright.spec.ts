@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import sharp from 'sharp';
+import { installCheckoutHarness } from './checkoutHarness';
 
 const baseItem = {
   id: 'realistic-checkout-banner', product_type: 'banner', width_in: 72, height_in: 36,
@@ -11,26 +12,22 @@ const baseItem = {
 
 async function setup(page: Page, overrides = {}) {
   const item = { ...baseItem, ...overrides };
-  await page.addInitScript((cartItem) => {
-    localStorage.clear(); sessionStorage.clear();
-    localStorage.setItem('cart-storage', JSON.stringify({ state: { items: [cartItem], _cartOwnerId: null }, version: 0 }));
-  }, item);
+  // Register the network boundary first; the specific local provider/artwork
+  // mocks below take priority. No real provider or analytics requests escape.
+  await page.route('**/*', route => ['localhost', '127.0.0.1'].includes(new URL(route.request().url()).hostname)
+    ? route.continue() : route.abort());
+  await installCheckoutHarness(page, [item]);
+  const writes: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/.netlify/functions/') && /create-order|capture|send-|stripe-create/.test(path)) writes.push(path);
+  });
   const aw = item.width_in * 10; const ah = item.height_in * 10;
   const portrait = ah > aw;
   const fs = portrait ? 52 : 78;
   const tx = portrait ? 20 : 40; const ty = portrait ? 200 : 135;
   const artwork = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${aw}" height="${ah}" viewBox="0 0 ${aw} ${ah}"><rect width="${aw}" height="${ah}" fill="#0b2340"/><path d="M${aw * .9} 0 H${aw} V${ah} H${aw * .3}Z" fill="#f58220"/><text x="${tx}" y="${ty}" font-family="sans-serif" font-weight="bold" font-size="${fs}" fill="white">GRAND</text><text x="${tx}" y="${ty + fs * 1.12}" font-family="sans-serif" font-weight="bold" font-size="${fs}" fill="white">OPENING</text><text x="${tx}" y="${ty + fs * 2.1}" font-family="sans-serif" font-size="${portrait ? 15 : 24}" fill="white">COME CELEBRATE WITH US!</text><rect x="0" y="0" width="8" height="${ah}" fill="#10b981"/><rect x="${aw - 8}" y="0" width="8" height="${ah}" fill="#e11d48"/></svg>`)).png().toBuffer();
-  const writes: string[] = [];
-  await page.route('**/*', async route => {
-    const url = new URL(route.request().url());
-    if (url.hostname === 'assets.example.test') return route.fulfill({ status: 200, contentType: 'image/png', body: artwork });
-    if (url.pathname.startsWith('/.netlify/functions/')) {
-      if (/create-order|capture|send-|stripe-create/.test(url.pathname)) writes.push(url.pathname);
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(url.pathname.endsWith('cart-load') ? { cartData: [item] } : url.pathname.endsWith('paypal-config') ? { enabled: false } : { success: true }) });
-    }
-    if (!['localhost', '127.0.0.1'].includes(url.hostname)) return route.abort();
-    return route.continue();
-  });
+  await page.route('https://assets.example.test/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: artwork }));
   await page.goto('/checkout');
   return { item, writes };
 }
@@ -43,6 +40,7 @@ for (const scenario of [
 ]) {
   test(`${scenario.name}: artwork, hardware, enlargement and close`, async ({ page }, testInfo) => {
     const { writes } = await setup(page, scenario);
+    await page.getByRole('button', { name: 'Edit order', exact: true }).click();
     const preview = page.locator('[data-realistic-preview]:visible').first();
     await expect(preview).toBeVisible();
     await expect(preview.locator('[data-realistic-artwork-ready="true"]')).toHaveCount(1);
@@ -125,12 +123,15 @@ test('artwork load failure does not block checkout or display substituted artwor
   await setup(page, { final_render_url: 'https://assets.example.test/missing.png' });
   await page.route('https://assets.example.test/missing.png', route => route.fulfill({ status: 404 }));
   await page.reload();
+  await page.getByRole('button', { name: 'Edit order', exact: true }).click();
   const preview = page.locator('[data-realistic-preview]:visible').first();
   await expect(preview.locator('[data-preview-failed="true"]')).toHaveCount(1, { timeout: 30_000 });
   await expect(preview).toContainText('Preview unavailable');
-  await expect(page.getByRole('heading', { name: 'Payment', exact: true })).toBeVisible();
   await preview.getByRole('button').click();
   await expect(page.locator('[data-realistic-lightbox]')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-realistic-lightbox]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to checkout', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Contact', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pay with Debit or Credit Card' })).toBeEnabled();
 });

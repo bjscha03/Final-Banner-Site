@@ -35,7 +35,7 @@ async function upload(page: Page, scenario: string, artwork: Buffer, name = 'art
   // A customer who has already opened AI fit should not be prompted during
   // manual editing. Exercise that path before the exhaustive resize/undo loop;
   // the dedicated fitting-help suite covers spontaneous prompts and dismissal.
-  await page.getByRole('button', { name: 'Fit my banner with AI', exact: true }).click();
+  await page.getByRole('button', { name: 'Fit with AI', exact: true }).click();
   const fitter = page.getByRole('dialog', { name: /Fit your design to/ });
   await expect(fitter).toBeVisible();
   await fitter.getByRole('button', { name: 'Keep original', exact: true }).click();
@@ -135,7 +135,7 @@ test('all eight handles, crop, snap, undo and deletion work in the actual banner
     await page.keyboard.press('ControlOrMeta+z');
     await expect(image).toBeVisible();
   }
-  await page.getByRole('button',{name:'Fit my banner with AI',exact:true}).click();
+  await page.getByRole('button',{name:'Fit with AI',exact:true}).click();
   await expect(page.getByRole('dialog',{name:/Fit your design to/})).toBeVisible();
   await page.keyboard.press('Escape');
   const mobile = (page.viewportSize()?.width || 1440)<1024;

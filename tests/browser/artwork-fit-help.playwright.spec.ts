@@ -5,7 +5,7 @@ async function uploadSquare(page: Page, path: string, scenario: string) {
   await page.context().addCookies([{ name: 'compact_browser_scenario', value: scenario, url: 'http://127.0.0.1:4175' }]);
   await page.goto(path, { waitUntil: 'domcontentloaded' });
   const mobile = (page.viewportSize()?.width ?? 1440) < 1024;
-  if (path === '/design' && !mobile) await page.locator('#size-section').getByRole('button', { name: "6' × 3' — Everyday displays", exact: true }).click();
+  if (path === '/design' && !mobile) await page.locator('#size-section').getByRole('button', { name: /^6' × 3' —/ }).click();
   const picker = page.waitForEvent('filechooser');
   if (mobile) await page.getByTestId('mobile-subtotal-bar').getByRole('button', { name: 'Upload artwork', exact: true }).click();
   else await page.locator('#upload-section').getByRole('button', { name: /Upload your artwork/ }).click();
@@ -13,7 +13,7 @@ async function uploadSquare(page: Page, path: string, scenario: string) {
   await (await picker).setFiles({ name: 'square-design.png', mimeType: 'image/png', buffer });
   const image = page.getByAltText('Uploaded artwork preview').first();
   await expect(image).toBeVisible();
-  await expect(page.locator('#upload-section [data-artwork-toolbar=true]').getByRole('button', { name: /Fit my (banner|design) with AI/ })).toBeEnabled();
+  await expect(page.locator('#upload-section [data-artwork-toolbar=true]').getByRole('button', { name: /Fit (?:my design )?with AI/ })).toBeEnabled();
   await page.getByTestId('artwork-canvas').first().scrollIntoViewIfNeeded();
   return image;
 }

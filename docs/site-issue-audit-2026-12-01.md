@@ -61,3 +61,14 @@ References: [Stripe Express Checkout / ConfirmationToken flow](https://docs.stri
 - The previous deploy smoke failed on a temporary Stripe function OPTIONS 404 immediately after Netlify reported ready; the same endpoint subsequently returned 200. The workflow now retries safe OPTIONS only for transient availability statuses, within a fixed bound, while retaining all final initialization and payment-containment assertions.
 
 - Follow-up review also identified that any replacement discount cleared the removal warning. The notice now remembers its original code and only clears when that same offer is restored (or the shopper explicitly starts a fresh payment). Actual checkout/hook tests verify that automatically applying NEW20 after an invalid/unavailable manual offer preserves the price-review warning and never submits a payment.
+
+## Full CI maintenance found during review
+
+The broad browser matrix was already failing before this PR: the November 26 run reached 185 failed cases and timed out, and an earlier December 1 run reached 214 failures before its 45-minute limit. Most repeated failures use obsolete UI controls or invalid synthetic admin sessions. The checkout job also timed out downloading Ubuntu 26 browser dependencies before running browser tests.
+
+- Update admin fixtures to the existing browser session format, with protected responses still mocked; production authentication is unchanged.
+- Follow current Fit with AI controls, artwork-help behavior, the product configurator that contains the photographic selector, and Edit order before testing full realistic previews. Retain artwork, hardware, geometry, no-payment and customer-form checks. The missing-artwork case now uses the existing local payment harness so it actually checks a usable checkout.
+- Preserve every broad-matrix case across four shards, each with its own artifacts and failure traces, and pin its runner plus the checkout runner to Ubuntu 24.04. Keep failures fatal and allow all shards to finish.
+- A short-viewport cart test also exposed a real layout issue: footer height used the full viewport although the panel starts below the header, leaving too little room to reveal item actions. Bound the footer using the available panel height so item actions and checkout remain scrollable.
+
+These CI maintenance changes require the full remote browser run; their final outcome is reported in the PR.

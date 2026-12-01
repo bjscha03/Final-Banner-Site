@@ -97,7 +97,7 @@ test('preview password input is safe from iOS focus zoom', async ({ page }, test
 test('design selector keeps all three photographic products fully inside their frames', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium-1440x900', 'One desktop selector run is sufficient');
 
-  await page.goto('/design?product=banner', { waitUntil: 'domcontentloaded' });
+  await page.goto('/design?product=yard-signs', { waitUntil: 'domcontentloaded' });
   for (const width of [768, 820, 1024, 1280, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));

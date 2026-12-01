@@ -191,7 +191,7 @@ test('banner finishing preserves the artwork, price and cart through add-another
   await upload();
   await expect(page.locator('#upload-section .grommet-overlay')).toHaveCount(0);
   const artworkToolbar = page.locator('#upload-section [data-artwork-toolbar=true]');
-  const fitWithAI = artworkToolbar.getByRole('button', { name: 'Fit my banner with AI', exact: true });
+  const fitWithAI = artworkToolbar.getByRole('button', { name: 'Fit with AI', exact: true });
   await expect(fitWithAI).toBeEnabled();
   await expect(artworkToolbar.getByRole('button', { name: /Fill banner/ })).toHaveCount(0);
   await expect(page.getByText('Need a better fit for this size?', { exact: true })).toHaveCount(0);

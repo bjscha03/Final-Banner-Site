@@ -557,8 +557,12 @@ jobs:
 
   cross-browser-preview-matrix:
     needs: regression-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -578,22 +582,22 @@ jobs:
           npx playwright install chrome msedge
 
       - name: Run browser, device, network, and lifecycle matrix
-        run: npm run test:browser:matrix
+        run: npm run test:browser:matrix -- --shard=${{ matrix.shard }}/4
 
       - name: Upload outbound Sales Engine visual QA
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: outbound-sales-admin-visual-qa
+          name: outbound-sales-admin-visual-qa-${{ matrix.shard }}
           path: test-results/**/*.png
           if-no-files-found: error
           retention-days: 7
 
       - name: Upload failure traces
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
-          name: preview-browser-matrix-failure
+          name: preview-browser-matrix-failure-${{ matrix.shard }}
           path: test-results
           if-no-files-found: ignore
           retention-days: 7
