@@ -1,21 +1,22 @@
 import { authorizedHeaders } from '@/lib/serverAuth';
 
 export const DISCOUNT_REJECTED_EVENT = 'checkout-discount-rejected';
-const rejectedWelcomeEmails = new Set<string>();
+type WelcomeOfferFailure = 'ineligible' | 'unavailable';
+const welcomeOfferFailures = new Map<string, WelcomeOfferFailure>();
 const normalize = (value: string) => value.trim().toLowerCase();
 
 // Only lasts for this document. A reload still revalidates on the server. This
 // prevents the automatic offer hook from immediately restoring a rejected code.
-export function rememberRejectedWelcomeOffer(code: string, email: string) {
+export function rememberWelcomeOfferFailure(code: string, email: string, status: WelcomeOfferFailure) {
   if (code.trim().toUpperCase() !== 'NEW20') return;
-  rejectedWelcomeEmails.add(normalize(email));
+  welcomeOfferFailures.set(normalize(email), status);
   window.dispatchEvent(new Event(DISCOUNT_REJECTED_EVENT));
 }
-export const clearRejectedWelcomeOffer = (email: string) => rejectedWelcomeEmails.delete(normalize(email));
-export const wasWelcomeOfferRejected = (email: string) => rejectedWelcomeEmails.has(normalize(email));
+export const clearWelcomeOfferFailure = (email: string) => welcomeOfferFailures.delete(normalize(email));
+export const getWelcomeOfferFailure = (email: string) => welcomeOfferFailures.get(normalize(email));
 
 export async function validateCheckoutDiscount(input: {
-  code: string; email: string; userId: string | null; items: unknown[]; cartId: string | null;
+  code: string; email: string; userId: string | null; items: unknown[]; cartId: string | null; checkoutKey: string;
 }): Promise<'valid' | 'invalid' | 'unavailable'> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 8000);

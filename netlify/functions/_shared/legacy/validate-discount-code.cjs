@@ -38,6 +38,7 @@ exports.handler = async (event) => {
       code: payload.code,
       email: payload.email || null,
       userId: payload.userId || null,
+      checkoutKey: typeof payload.checkoutKey === 'string' ? payload.checkoutKey : null,
       recoveryCartId: payload.cartId || null,
       requireRecoveryCartMatch: true,
       items: Array.isArray(payload.items) ? payload.items : null,

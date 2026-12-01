@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateCheckoutDiscount } from './checkoutDiscountPreflight';
 vi.mock('@/lib/serverAuth', () => ({ authorizedHeaders: async () => ({ 'X-Test-Session': 'fixture' }) }));
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
-const input = { code: 'RECOVERY25', email: 'buyer@example.com', userId: null, items: [{ id: 'banner', quantity: 2 }], cartId: 'recovery-cart' };
+const input = { code: 'RECOVERY25', email: 'buyer@example.com', userId: null, items: [{ id: 'banner', quantity: 2 }], cartId: 'recovery-cart', checkoutKey: 'checkout-reserved-attempt-12345' };
 describe('checkout discount preflight', () => {
   it.each([[true, 'valid'], [false, 'invalid'], [undefined, 'unavailable']] as const)('interprets valid=%s', async (valid, expected) => {
     const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ valid }) }));

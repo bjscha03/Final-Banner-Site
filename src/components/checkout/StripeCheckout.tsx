@@ -63,7 +63,7 @@ import IsolatedExpressWallet from './IsolatedExpressWallet';
 import { useExpressWalletReadiness } from './useExpressWalletReadiness';
 import CheckoutPaymentBar from './CheckoutPaymentBar';
 import { createWalletFailureHandler } from './stripeWalletFailure';
-import { rememberRejectedWelcomeOffer, validateCheckoutDiscount } from './checkoutDiscountPreflight';
+import { rememberWelcomeOfferFailure, validateCheckoutDiscount } from './checkoutDiscountPreflight';
 
 interface StripeCheckoutProps {
   orderIntro?: React.ReactNode;
@@ -1115,11 +1115,11 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
   const recoverRejectedDiscount = useCallback((submittedCustomer: SubmittedCustomer, unavailable = false) => {
     const code = discountCode?.code;
     const message = unavailable
-      ? 'We could not verify your discount code, so it has been removed. Review the updated total, then choose your payment method again. No payment was taken.'
+      ? 'We could not verify your discount code, so it has been removed for now. You can retry the offer or review the updated total before choosing your payment method again. No payment was taken.'
       : 'Your discount code could not be applied and has been removed. Review the updated total, then choose your payment method again. No payment was taken.';
     // The caller settles the wallet BEFORE any state changes can remount it.
     resetForRetry(message);
-    if (code) rememberRejectedWelcomeOffer(code, submittedCustomer.email);
+    if (code) rememberWelcomeOfferFailure(code, submittedCustomer.email, unavailable ? 'unavailable' : 'ineligible');
     const draft = { ...readCheckoutCustomerDraft(), email: submittedCustomer.email };
     writeCheckoutCustomerDraft(draft);
     setCustomer(draft);
@@ -1134,13 +1134,15 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
     const validation = await validateCheckoutDiscount({
       code: discountCode.code, email: submitted.email, userId: user?.id || null, items,
       cartId: getAbandonedCartRecoveryAttribution()?.cartId || getAbandonedCartId() || null,
+      checkoutKey: recoveryRef.current.checkoutKey,
     });
     if (!mountedRef.current || (failWallet && !failWallet.isActive())) return false;
     if (validation === 'valid') return true;
     failWallet?.({ reason: 'fail', message: 'The discount could not be applied. Review the updated total before paying.' });
-    trackCheckoutDiagnostic('validation_blocked', { provider: 'stripe', method, stage: 'discount_preflight', code: 'DISCOUNT_CODE_INVALID' });
+    const code = validation === 'unavailable' ? 'DISCOUNT_VALIDATION_UNAVAILABLE' : 'DISCOUNT_CODE_INVALID';
+    trackCheckoutDiagnostic('validation_blocked', { provider: 'stripe', method, stage: 'discount_preflight', code });
     const message = recoverRejectedDiscount(submitted, validation === 'unavailable');
-    onError(Object.assign(new Error(message), { userMessage: message, code: 'DISCOUNT_CODE_INVALID' }));
+    onError(Object.assign(new Error(message), { userMessage: message, code }));
     return false;
   };
 
@@ -1683,6 +1685,9 @@ const StripeCheckout: React.FC<StripeCheckoutProps> = ({ publishableKey, total, 
   const [cardFieldsVersion, setCardFieldsVersion] = useState(0);
   const [discountNotice, setDiscountNotice] = useState<string | null>(null);
   const { items, discountCode, sameDayHitService, saturdayDelivery } = useCartStore();
+  useEffect(() => {
+    if (discountCode) setDiscountNotice(null);
+  }, [discountCode]);
   const signature = useMemo(() => buildStripeCheckoutSignature({
     total,
     discountCode,
