@@ -95,9 +95,9 @@ test('artwork help follows the selected size and preserves artwork when opening 
   await help.click();
   await expect(dialog.getByRole('button', { name: 'Adjust my uploaded artwork' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Fit my design with AI', exact: true }).click();
-  const fitter = page.getByRole('dialog', { name: /Fit your design to/ });
+  const fitter = page.getByRole('dialog', { name: /^Fit your design$/ });
   await expect(fitter).toBeVisible();
-  await fitter.getByRole('button', { name: 'Keep original', exact: true }).click();
+  await page.keyboard.press('Escape');
   await expect(preview).toHaveAttribute('src', source!);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
 });

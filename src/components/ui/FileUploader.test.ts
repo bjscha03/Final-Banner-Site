@@ -20,17 +20,18 @@ describe('activateFilePicker', () => {
     expect(activateFilePicker(null)).toBe(false);
   });
 
-  it('uses showPicker synchronously without opening the picker twice', () => {
+  it('uses click synchronously without opening the picker twice', () => {
     const input = { click: vi.fn(), showPicker: vi.fn() };
     expect(activateFilePicker(input)).toBe(true);
-    expect(input.showPicker).toHaveBeenCalledTimes(1);
-    expect(input.click).not.toHaveBeenCalled();
+    expect(input.click).toHaveBeenCalledTimes(1);
+    expect(input.showPicker).not.toHaveBeenCalled();
   });
 
-  it('falls back synchronously when showPicker is unsupported or blocked', () => {
-    const input = { click: vi.fn(), showPicker: vi.fn(() => { throw new Error('NotAllowedError'); }) };
+  it('falls back synchronously when native click throws', () => {
+    const input = { click: vi.fn(() => { throw new Error('NotAllowedError'); }), showPicker: vi.fn() };
     expect(activateFilePicker(input)).toBe(true);
     expect(input.click).toHaveBeenCalledTimes(1);
+    expect(input.showPicker).toHaveBeenCalledTimes(1);
   });
 
   it('returns false instead of crashing when both native methods throw', () => {
