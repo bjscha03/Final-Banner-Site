@@ -199,7 +199,7 @@ test('banner finishing preserves the artwork, price and cart through add-another
   // between separate boundingBox calls while both controls remain aligned.
   const controlTops = await fitWithAI.evaluate(button => {
     const showEntire = Array.from(button.parentElement!.querySelectorAll('button'))
-      .find(candidate => candidate.textContent?.includes('Show entire design'))!;
+      .find(candidate => candidate.textContent?.includes('Show full image'))!;
     return [showEntire.getBoundingClientRect().top, button.getBoundingClientRect().top];
   });
   expect(controlTops[1]).toBe(controlTops[0]);

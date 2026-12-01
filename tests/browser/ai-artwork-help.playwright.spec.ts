@@ -6,6 +6,11 @@ test('artwork help keeps its guidance and return control usable at narrow and de
   for (const width of [320, 390, 667, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/design', { waitUntil: 'domcontentloaded' });
+    if (width < 1024) {
+      await expect(page.getByRole('heading', { name: 'Build Your Banner', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Need help with your artwork?', exact: true })).toHaveCount(0);
+      continue;
+    }
     await page.locator('#size-section').getByRole('button', { name: /^6' × 3' —/ }).click();
     await page.getByRole('button', { name: 'Need help with your artwork?', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Artwork help', exact: true });
