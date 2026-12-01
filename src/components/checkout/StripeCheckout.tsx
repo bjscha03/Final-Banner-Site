@@ -1683,11 +1683,16 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
 
 const StripeCheckout: React.FC<StripeCheckoutProps> = ({ publishableKey, total, ...props }) => {
   const [cardFieldsVersion, setCardFieldsVersion] = useState(0);
-  const [discountNotice, setDiscountNotice] = useState<string | null>(null);
+  const [discountNotice, setDiscountNotice] = useState<{ message: string; code: string | null } | null>(null);
   const { items, discountCode, sameDayHitService, saturdayDelivery } = useCartStore();
+  const onDiscountNotice = useCallback((message: string | null) => {
+    setDiscountNotice(message ? { message, code: discountCode?.code || null } : null);
+  }, [discountCode?.code]);
   useEffect(() => {
-    if (discountCode) setDiscountNotice(null);
-  }, [discountCode]);
+    // Only restoring the rejected offer clears its warning. An automatic NEW20
+    // replacement must not hide the loss of a manual/recovery discount.
+    if (discountCode?.code) setDiscountNotice(current => current?.code === discountCode.code ? null : current);
+  }, [discountCode?.code]);
   const signature = useMemo(() => buildStripeCheckoutSignature({
     total,
     discountCode,
@@ -1725,9 +1730,9 @@ const StripeCheckout: React.FC<StripeCheckoutProps> = ({ publishableKey, total, 
 
   return (
     <>
-    {discountNotice && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-slate-900">{discountNotice}</p>}
+    {discountNotice && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-slate-900">{discountNotice.message}</p>}
     <Elements key={`${signature}:${cardFieldsVersion}`} stripe={stripePromise} options={options}>
-      <StripeCheckoutForm {...props} total={total} signature={signature} onDiscountNotice={setDiscountNotice}
+      <StripeCheckoutForm {...props} total={total} signature={signature} onDiscountNotice={onDiscountNotice}
         restartCardFields={() => setCardFieldsVersion(version => version + 1)} />
     </Elements>
     </>

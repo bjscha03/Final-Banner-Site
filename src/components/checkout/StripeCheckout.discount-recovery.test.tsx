@@ -259,6 +259,29 @@ it.each(['EXPIRED25', 'UNKNOWN', 'USED50', 'WRONGEMAIL'])('removes rejected manu
   expect(retryFailed).not.toHaveBeenCalled(); // Stripe owns completion after submit/token.
 });
 
+it.each(['invalid', 'unavailable'])('keeps the %s manual-code warning when NEW20 is automatically applied instead', async result => {
+  useCartStore.setState({ discountCode: { ...FIRST_ORDER_DISCOUNT, code: 'RECOVERY50', discountPercentage: 50 } });
+  const request = vi.fn(async (url: string, options?: RequestInit) => {
+    const body = JSON.parse(String(options?.body));
+    if (url.endsWith('validate-discount-code')) {
+      return body.code === 'NEW20'
+        ? response(200, { valid: true, discount: FIRST_ORDER_DISCOUNT })
+        : response(result === 'unavailable' ? 503 : 200, { valid: false });
+    }
+    throw new Error(`Unexpected payment request: ${url}`);
+  });
+  vi.stubGlobal('fetch', request);
+  await act(async () => root.render(<Harness />));
+  await act(async () => mocks.onConfirm!(walletEvent(vi.fn(), 'manual-replacement@example.com'), mocks.elements));
+  await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+  expect(useCartStore.getState().discountCode?.code).toBe('NEW20');
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('removed');
+  expect(host.querySelector('[role="status"]')?.textContent).toMatch(/review the updated total/i);
+  expect(mocks.elements.submit).not.toHaveBeenCalled();
+  expect(mocks.stripe.createConfirmationToken).not.toHaveBeenCalled();
+  expect(request.mock.calls.every(([url]) => url.endsWith('validate-discount-code'))).toBe(true);
+});
+
 it('handles a discount expiring between preflight and order creation without calling paymentFailed after tokenization', async () => {
   const request = vi.fn(async (url: string) => {
     if (url.endsWith('validate-discount-code')) return response(200, { valid: true });

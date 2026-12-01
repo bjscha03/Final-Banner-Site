@@ -44,8 +44,8 @@ November 21, 9:02:35 PM Eastern, `/google-ads-banner`: `Script error.` with no s
 
 ## Validation and review
 
-- Full `npm run build` passed: 31 Node checkout-release tests, 172 client checkout/recovery tests, 26 AI regression tests, generated-module checks, client/SSR builds and 20-route prerender verification.
-- The final checkout release gate passed 172 client tests. The broader checkout CI unit suite passed all 149 tests after replacing two source-text assertions with behavior tests for unavailable/disabled wallets, concurrent confirms and missing-phone recovery.
+- Full `npm run build` passed: 31 Node checkout-release tests, 174 client checkout/recovery tests, 26 AI regression tests, generated-module checks, client/SSR builds and 20-route prerender verification.
+- The final checkout release gate passed 174 client tests. The broader checkout CI unit suite passed all 149 tests after replacing two source-text assertions with behavior tests for unavailable/disabled wallets, concurrent confirms and missing-phone recovery.
 - 61 server tests covering first-order eligibility, discount reservation, order rejection and Stripe payment/idempotency behavior.
 - Edge cache tests live under `tests/unit`, outside Netlify’s auto-deployed edge-function directory. Regression tests added to the build's checkout release gate so future deploys exercise these paths.
 - The root CI command `tsc --noEmit` passes; the stricter application-project check (`tsc --noEmit --project tsconfig.app.json`) is blocked by pre-existing syntax errors in unchanged `src/components/design/BannerEditor.tsx` and `src/lib/auth-insecure.ts`. This PR does not claim a clean whole-repository type check.
@@ -59,3 +59,5 @@ References: [Stripe Express Checkout / ConfirmationToken flow](https://docs.stri
 - NEW20 preflight failures now retain a distinct `unavailable` state for timeouts/service errors and `ineligible` only for confirmed rejection. The automatic-offer hook preserves the retryable state, exposes Retry offer, clears that failure before a fresh eligibility request, and does not restore a stale eligible result while checking. Successful retry reapplies the offer and clears the stale removal notice. Payment still requires an explicit action after repricing.
 - Regression coverage executes the actual validation endpoint/shared SQL against isolated PostgreSQL for seven reservation/identity cases, and the actual Stripe checkout plus automatic-offer hook for declined-payment key reuse and HTTP 503/timeout recovery. These run in the checkout build gate.
 - The previous deploy smoke failed on a temporary Stripe function OPTIONS 404 immediately after Netlify reported ready; the same endpoint subsequently returned 200. The workflow now retries safe OPTIONS only for transient availability statuses, within a fixed bound, while retaining all final initialization and payment-containment assertions.
+
+- Follow-up review also identified that any replacement discount cleared the removal warning. The notice now remembers its original code and only clears when that same offer is restored (or the shopper explicitly starts a fresh payment). Actual checkout/hook tests verify that automatically applying NEW20 after an invalid/unavailable manual offer preserves the price-review warning and never submits a payment.
