@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import handler from './social-meta-injector';
+import handler from '../../netlify/edge-functions/social-meta-injector';
 
 describe('blog document cache policy', () => {
   it('revalidates clean blog HTML for ordinary Chrome visitors as well as Apple/bot visitors', async () => {

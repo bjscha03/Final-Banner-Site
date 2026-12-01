@@ -249,3 +249,19 @@ it('shares pending navigation with the early inline bootstrap when storage is bl
   expect(attemptChunkRecovery(target as unknown as Window)).toBe(true);
   expect(reload).not.toHaveBeenCalled();
 });
+
+it('refreshes observed modulepreloads when Safari supplies no failed resource URL or link error', async () => {
+  vi.useFakeTimers();
+  const { target, listeners, reload } = createRecoveryTarget();
+  const fetch = vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(4) }));
+  Object.assign(target, { fetch, document: { querySelectorAll: () => [
+    { tagName: 'LINK', rel: 'modulepreload', href: 'https://bannersonthefly.com/assets/GoogleAdsBanner-abc.js' },
+    { tagName: 'LINK', rel: 'modulepreload', href: 'https://unrelated.example/assets/analytics.js' },
+  ] } });
+  installChunkRecovery(target as unknown as Window);
+  listeners.get('vite:preloadError')!({ payload: new TypeError('Importing a module script failed.') } as unknown as Event);
+  expect(reload).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith('https://bannersonthefly.com/assets/GoogleAdsBanner-abc.js', expect.objectContaining({ cache: 'reload' }));
+  expect(reload).toHaveBeenCalledOnce();
+});

@@ -9,7 +9,7 @@
     <script id="botf-bootstrap-recovery">
       (() => {
         const key = 'botf_chunk_recovery_at';
-        const recover = () => {
+        const recover = assetUrl => {
           const url = new URL(window.location.href);
           if (window.__botfRecoveryPending || url.searchParams.has('_botf_refresh')) return;
           try {
@@ -18,14 +18,28 @@
           } catch (_) { /* The URL guard survives restricted storage. */ }
           window.__botfRecoveryPending = true;
           url.searchParams.set('_botf_refresh', String(Date.now()));
-          window.location.replace(url.toString());
+          const navigate = () => window.location.replace(url.toString());
+          if (!window.fetch) { navigate(); return; }
+          // WebKit may cache a failed entry import across document navigation.
+          // Refresh its bytes first, without executing them, with a deadline.
+          let finished = false;
+          const controller = new AbortController();
+          const finish = () => {
+            if (finished) return;
+            finished = true;
+            window.clearTimeout(deadline);
+            navigate();
+          };
+          const deadline = window.setTimeout(() => { controller.abort(); finish(); }, 3000);
+          window.fetch(assetUrl, { cache: 'reload', credentials: 'same-origin', signal: controller.signal })
+            .then(response => response.arrayBuffer()).then(finish, finish);
         };
         window.addEventListener('error', event => {
           const element = event.target;
           if (!element || element.tagName !== 'SCRIPT' || element.type !== 'module' || !element.src) return;
           const url = new URL(element.src, window.location.href);
           const ownHost = url.origin === window.location.origin || /^[a-z0-9-]+--bannersonthefly\.netlify\.app$/.test(url.hostname);
-          if (ownHost && /^\/assets\/[A-Za-z0-9_.-]+\.js$/.test(url.pathname)) recover();
+          if (ownHost && /^\/assets\/[A-Za-z0-9_.-]+\.js$/.test(url.pathname)) recover(url.href);
         }, true);
       })();
     </script>

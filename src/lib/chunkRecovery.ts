@@ -1,6 +1,6 @@
 const CHUNK_RECOVERY_STORAGE_KEY = 'botf_chunk_recovery_at';
 
-type ManualRecoveryWindow = Pick<Window, 'location' | 'sessionStorage'> & Partial<Pick<Window, 'fetch'>> & { __botfRecoveryPending?: boolean };
+type ManualRecoveryWindow = Pick<Window, 'location' | 'sessionStorage'> & Partial<Pick<Window, 'fetch' | 'document'>> & { __botfRecoveryPending?: boolean };
 type RecoveryWindow = ManualRecoveryWindow & Pick<Window, 'addEventListener' | 'removeEventListener'>;
 const failedAssets = new WeakMap<object, Set<string>>();
 const pendingNavigations = new WeakSet<object>();
@@ -13,7 +13,7 @@ function rememberFailedAsset(target: ManualRecoveryWindow, event: Event) {
     const base = new URL(import.meta.env.BASE_URL || '/', target.location.href);
     if (asset.origin !== base.origin || !asset.pathname.startsWith(`${base.pathname.replace(/\/$/, '')}/assets/`) || !/\.(js|css)$/.test(asset.pathname)) return;
     const urls = failedAssets.get(target) || new Set<string>();
-    if (urls.size < 20) urls.add(asset.href);
+    if (urls.size < 100) urls.add(asset.href);
     failedAssets.set(target, urls);
   } catch { /* Ignore unrelated or malformed resource URLs. */ }
 }
@@ -21,6 +21,14 @@ function rememberFailedAsset(target: ManualRecoveryWindow, event: Event) {
 function navigateAfterAssetRefresh(target: ManualRecoveryWindow, destination: string) {
   if (pendingNavigations.has(target)) return;
   pendingNavigations.add(target);
+  // Safari can reject import() without firing an error on its modulepreload
+  // link. In that case the DOM still identifies the current build's modules.
+  // Refresh only those application assets; never guess a URL or execute text.
+  if (!failedAssets.get(target)?.size && target.document) {
+    for (const element of target.document.querySelectorAll('link[rel="modulepreload"]')) {
+      rememberFailedAsset(target, { target: element } as unknown as Event);
+    }
+  }
   if (!target.fetch || !failedAssets.get(target)?.size) {
     target.location.replace(destination);
     return;

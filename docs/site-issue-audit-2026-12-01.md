@@ -31,8 +31,10 @@ All six identify application assets and show recovery attempted. The exact histo
 
 - `index.html`: a small inline handler runs before module entries, so entry-module download failure can recover even when the app's own recovery bundle cannot execute. Own entry modules explicitly request anonymous CORS.
 - `src/lib/chunkRecovery.ts`: one automatic reload per tab session, replacing the five-minute renewable guard; manual retry does not re-arm the automatic guard. Shared pending flag prevents bootstrap/app duplicate navigation, including blocked-storage cases. Global ErrorEvent module failures join the existing Vite, rejection and React-boundary paths. Cache-busted navigation preserves route, query, fragment and saved cart. The `_botf_refresh` URL remains a second loop guard when storage is unavailable.
-- `netlify.toml`: explicit no-cache/no-store/must-revalidate documents at `/`, `/index.html`, `/design`, `/checkout`, `/google-ads-banner` and HTML files. Existing hashed JS/CSS remain public, one-year immutable; missing assets retain the existing 404 routing.
+- `netlify.toml` and `public/_headers`: explicit no-cache/no-store/must-revalidate documents at `/`, `/index.html`, `/design`, `/checkout`, `/google-ads-banner` and HTML files. Existing hashed JS/CSS remain public, one-year immutable; missing assets retain the existing 404 routing.
 - `netlify/edge-functions/social-meta-injector.ts`: clean blog HTML gets the same revalidation policy for ordinary Chrome traffic, not just the Apple/bot metadata-response path. Non-HTML responses retain their existing headers.
+
+The WebKit CI trace reproduced an additional gap: a transient 503 was followed by a document reload without re-fetching the failed module. Safari emitted no resource-link error, so the existing failed-URL list was empty. Recovery now falls back to observed application modulepreload URLs and refreshes their HTTP cache entries before its single reload (bounded to three seconds). The bootstrap similarly refreshes a failed entry module. Third-party assets are excluded.
 
 Tests cover Chrome/Safari signatures, duplicate events, session guard after a day and after navigation, blocked storage, entry-bundle failure before app startup, manual retry, ignored third-party errors, preserved URLs, and HTML-versus-asset cache behavior. Existing Chromium/WebKit recovery browser tests run in PR CI.
 
@@ -42,10 +44,10 @@ November 21, 9:02:35 PM Eastern, `/google-ads-banner`: `Script error.` with no s
 
 ## Validation and review
 
-- Full `npm run build` passed: 24 Node checkout-release tests, 152 client checkout/recovery tests, 26 AI regression tests, generated-module checks, client/SSR builds and 20-route prerender verification.
-- The final checkout release gate passed 155 client tests. The broader checkout CI unit suite passed all 149 tests after replacing two source-text assertions with behavior tests for unavailable/disabled wallets, concurrent confirms and missing-phone recovery.
+- Full `npm run build` passed: 24 Node checkout-release tests, 157 client checkout/recovery tests, 26 AI regression tests, generated-module checks, client/SSR builds and 20-route prerender verification.
+- The final checkout release gate passed 157 client tests. The broader checkout CI unit suite passed all 149 tests after replacing two source-text assertions with behavior tests for unavailable/disabled wallets, concurrent confirms and missing-phone recovery.
 - 61 server tests covering first-order eligibility, discount reservation, order rejection and Stripe payment/idempotency behavior.
-- Regression tests added to the build's checkout release gate so future deploys exercise these paths.
+- Edge cache tests live under `tests/unit`, outside Netlify’s auto-deployed edge-function directory. Regression tests added to the build's checkout release gate so future deploys exercise these paths.
 - Repository-wide `tsc --noEmit` is blocked by pre-existing syntax errors in unchanged `src/components/design/BannerEditor.tsx` and `src/lib/auth-insecure.ts`. This PR does not claim a clean whole-repository type check.
 - Native Apple Pay on a physical iPhone is not a live charge test in this work order; mocked Stripe lifecycle tests and CI browser regressions provide the automated coverage. Brandon should review the preview before publishing.
 
