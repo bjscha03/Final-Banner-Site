@@ -13,6 +13,7 @@ const bannerMaterialCostPerSqFt: Record<string, number> = {
   '13oz': 1.25,
   '15oz': 1.75,
   '18oz': 2.25,
+  '18oz_double': 4.25, // Supplier quote from John Brunck, December 1, 2026; both sides included.
   mesh: 2.44,
 };
 
@@ -59,7 +60,7 @@ const getProductLabel = (item: OrderItem): string => {
   if (identity.includes('magnet')) return 'Car Magnet';
   if (type.includes('yard_sign') || type.includes('yardsign') || type.includes('yard-sign')) return 'Yard Sign';
   if (identity.includes('poster')) return 'Poster';
-  if (!type || type.includes('banner')) return 'Banner';
+  if (!type || type.includes('banner')) return item.material === '18oz_double' ? 'Double-Sided Banner' : 'Banner';
   return productName || item.product_type || 'Product';
 };
 
@@ -86,9 +87,6 @@ const estimateBannerCost = (item: OrderItem): LineEstimate => {
     return { ...baseLineDetails(item), reviewRequired: true, productionCostCents: 0, lineCostCents: 0, reason: 'Missing banner fields' };
   }
 
-  if (item.material === '18oz_double') {
-    return { ...baseLineDetails(item), productLabel: 'Double-Sided Banner', reviewRequired: true, productionCostCents: 0, lineCostCents: 0, reason: 'Double-sided banner supplier cost has not been configured' };
-  }
   const materialRate = bannerMaterialCostPerSqFt[item.material];
   if (!materialRate) {
     return { ...baseLineDetails(item), reviewRequired: true, productionCostCents: 0, lineCostCents: 0, reason: `Unknown banner material: ${item.material}` };

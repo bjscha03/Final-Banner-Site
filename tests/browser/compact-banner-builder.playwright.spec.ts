@@ -400,7 +400,7 @@ test('single and double sided pricing, artwork and cart editing share one design
   await page.getByRole('option', { name: /15.*oz/i }).click();
   await double.check();
   await expect(page.locator('#material-section')).toContainText('18 oz vinyl');
-  await expect(price).toContainText('$40.00');
+  await expect(price).toContainText('$44.80');
   await single.check();
   await expect(page.locator('#material-section')).toContainText(/15.*oz/i);
   await page.locator('#material-section').getByRole('button').click();
@@ -438,16 +438,16 @@ test('single and double sided pricing, artwork and cart editing share one design
   expect(new URL(page.url()).searchParams.get('utm_source')).toBe('print-sides-test');
   // URL size params must not reset the size the customer selected in the editor.
   await expect(size.getByRole('button', { name: /6' × 3' —/, includeHidden: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(price).toContainText('$90.00');
+  await expect(price).toContainText('$100.80');
   await expect(preview).toHaveAttribute('src', originalSrc!);
   await expect.poll(placementStyle).toBe(originalStyle);
   await page.getByLabel('Quantity', { exact: true }).fill('2');
-  await expect(price).toContainText('$180.00');
+  await expect(price).toContainText('$201.60');
   await single.check();
   await expect(price).toContainText('$144.00');
   await double.check();
   await page.getByLabel('Quantity', { exact: true }).fill('1');
-  await expect(price).toContainText('$90.00');
+  await expect(price).toContainText('$100.80');
   await expect(preview).toHaveAttribute('src', originalSrc!);
   await expect.poll(placementStyle).toBe(originalStyle);
   const sides = page.getByRole('group', { name: 'Print sides' });
@@ -463,7 +463,7 @@ test('single and double sided pricing, artwork and cart editing share one design
   await choices.getByRole('button', { name: /Rope in Welded Hem/ }).click();
   await choices.getByLabel('Rope placement').selectOption('top');
   const finalPrice = mobile ? finish.locator('footer') : price;
-  await expect(finalPrice).toContainText('$99.60');
+  await expect(finalPrice).toContainText('$110.40');
   if (mobile) await finish.screenshot({ path: info.outputPath('double-sided-finishing.png') });
   await page.getByRole('button', { name: mobile ? 'Checkout' : 'Continue to checkout', exact: true }).filter({ visible: true }).click();
   await expect(page).toHaveURL(/\/checkout/, { timeout: 60000 });
@@ -471,11 +471,11 @@ test('single and double sided pricing, artwork and cart editing share one design
   const cart = await readCart();
   expect(cart).toHaveLength(1);
   expect(cart[0]).toMatchObject({ material: '18oz_double', width_in: 72, height_in: 36, quantity: 1,
-    unit_price_cents: 11250, rope_cost_cents: 1200, line_total_cents: 12450 });
+    unit_price_cents: 12600, rope_cost_cents: 1200, line_total_cents: 13800 });
   expect(cart[0].placement_preview.uploadStatus).toBe('uploaded');
-  await expect(page.getByTestId('checkout-order-totals')).toContainText('$124.50');
-  await expect(page.getByTestId('checkout-order-totals')).toContainText('-$24.90');
-  await expect(page.getByTestId('checkout-order-totals')).toContainText('$105.58');
+  await expect(page.getByTestId('checkout-order-totals')).toContainText('$138.00');
+  await expect(page.getByTestId('checkout-order-totals')).toContainText('-$27.60');
+  await expect(page.getByTestId('checkout-order-totals')).toContainText('$117.02');
   await page.getByTestId('checkout-order-totals').screenshot({ path: info.outputPath('double-sided-checkout.png') });
   // Follow the actual checkout edit action, then save over the same cart item.
   await page.getByRole('button', { name: 'Edit order', exact: true }).click();

@@ -4,17 +4,30 @@ import { calculateBannerPricing } from './bannerPricingEngine';
 import { normalizeOrderItemDisplay } from './product-display';
 import { cartEditUrl } from './cartEditUrl';
 import { BANNER_MATERIALS } from './banner-materials';
-import { calcTotals } from './pricing';
+import { calcTotals, computeTotals, PRICE_PER_SQFT } from './pricing';
 import { calculateOrderTotals } from './order-pricing';
 import { resolvePromo } from './promoEngine';
 import { PDFDocument } from 'pdf-lib';
 const require = createRequire(import.meta.url);
 const { repriceStripeCart } = require('../../netlify/functions/_shared/stripe-server-pricing.cjs');
+const { computeTotals: computeServerTotals } = require('../../netlify/functions/_shared/checkoutTotals.cjs');
 const serverDisplay = require('../../netlify/functions/_shared/legacy/product-display-helpers.cjs');
 const { prepareDoubleSidedBannerPdf } = require('../../netlify/functions/_shared/double-sided-banner-pdf.cjs');
 const item = { id: 'double-1', product_type: 'banner', material: '18oz_double' as const, width_in: 60, height_in: 36, quantity: 1, grommets: 'none', rope_feet: 0, pole_pockets: 'none' };
 
 describe('double-sided banner product', () => {
+  it('updates only the double-sided retail rate', () => {
+    expect(PRICE_PER_SQFT).toMatchObject({ '13oz': 4.5, '15oz': 6.0, '18oz': 7.5, mesh: 6.0, '18oz_double': 7.0 });
+  });
+  it.each([true, false])('keeps customer shipping free with freeShipping=%s', (freeShipping) => {
+    const repriced = repriceStripeCart([item]);
+    const client = computeTotals(repriced, 0.06, { freeShipping, minFloorCents: 0 });
+    const server = computeServerTotals(repriced, 0.06, { freeShipping, minFloorCents: 0 });
+    expect(client.shipping_cents).toBe(0);
+    expect(server.shipping_cents).toBe(0);
+    expect(client.total_cents).toBe(11130); // $105 retail plus 6% tax; no customer shipping charge.
+    expect(server.total_cents).toBe(client.total_cents);
+  });
   it.each(['13oz', '15oz', '18oz', 'mesh', '18oz_double'] as const)('keeps designer, cart, and server prices equal for %s across sizes, quantities and finishing', (material) => {
     for (const [widthIn, heightIn] of [[6, 6], [60, 36], [72, 36], [75, 42], [36, 72], [120, 48]]) {
       for (const quantity of [1, 2, 5]) {
@@ -54,19 +67,19 @@ describe('double-sided banner product', () => {
       expect(order.total_cents).toBe(order.subtotal_after_discount_cents + order.tax_cents);
     }
   });
-  it('charges $93.75 for 5x3 including both sides on client and server, ignoring a tampered price', () => {
+  it('charges $105.00 for 5x3 including both sides on client and server, ignoring a tampered price', () => {
     const client = calculateBannerPricing({ widthIn: 60, heightIn: 36, quantity: 1, material: item.material, addRope: false });
     const [server] = repriceStripeCart([{ ...item, unit_price_cents: 1, line_total_cents: 1 }]);
-    expect(client.unitBasePriceCents).toBe(9375);
+    expect(client.unitBasePriceCents).toBe(10500);
     expect(client.subtotalBeforeDiscountCents).toBe(server.line_total_cents);
-    expect(server.unit_price_cents).toBe(9375);
+    expect(server.unit_price_cents).toBe(10500);
     expect(server.material).toBe('18oz_double');
   });
   it('keeps finishing prices in parity for multiple double-sided banners', () => {
     const client = calculateBannerPricing({ widthIn: 60, heightIn: 36, quantity: 2, material: item.material, addRope: true, ropePlacement: 'top-bottom', polePockets: 'top-bottom' });
     const [server] = repriceStripeCart([{ ...item, quantity: 2, rope_placement: 'top-bottom', pole_pockets: 'top-bottom' }]);
     expect(client.subtotalBeforeDiscountCents).toBe(server.line_total_cents);
-    expect(server.line_total_cents).toBe(28250);
+    expect(server.line_total_cents).toBe(30500);
   });
   it('preserves single-sided 18oz pricing and keeps the double-sided SKU out of the material picker', () => {
     expect(repriceStripeCart([{ ...item, material: '18oz' }])[0].unit_price_cents).toBe(11250);
