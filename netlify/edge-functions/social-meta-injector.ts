@@ -546,5 +546,12 @@ export default async (request: Request, context: Context) => {
   }
   
   // For non-bot traffic or non-matching pages, pass through
-  return context.next();
+  const response = await context.next();
+  // Custom static headers do not cover edge-generated HTML or every clean SPA
+  // URL. Revalidate documents regardless of route or user agent, while leaving
+  // immutable JS/CSS, APIs and artwork responses unchanged.
+  if (response.headers.get('content-type')?.includes('text/html')) {
+    response.headers.set('cache-control', 'no-cache, no-store, must-revalidate');
+  }
+  return response;
 };

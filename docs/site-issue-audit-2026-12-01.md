@@ -1,0 +1,52 @@
+# December 1 admin issue work order
+
+Scope: the nine open customer reports observed at `/admin/site-issues` on December 1, 2026. This change is for a pull request and Netlify preview only. Production reports remain open until the reviewed fix is published and verified. No orders, charges, coupons, or production issue statuses were changed.
+
+## Group 1: checkout discount rejection and paired wallet lifecycle error (2 reports)
+
+At 9:33:47 AM Eastern, BOF's `stripe-create-payment-intent` endpoint returned HTTP 400 `DISCOUNT_CODE_INVALID`. The matching hosting request log shows the failure during BOF order creation. This is a BOF/Neon discount-validation rejection, not a missing Stripe promotion-code object: BOF prices the order itself and sends Stripe a canonical amount. The captured cart now has no submitted discount and its identity has one earlier paid order, which is consistent with the NEW20 returning-customer rejection path. The rejected code/reason was not retained in the issue record, so the precise code cannot be proven from that record.
+
+The client previously created a ConfirmationToken before authoritative order validation and only recovered rejected NEW20 offers. The catch path then invoked `paymentFailed()` after Stripe's submit/token flow had consumed the native confirm event. Catching a synchronous exception cannot prevent the asynchronous iframe error seen in Safari.
+
+Changes:
+- `src/components/checkout/checkoutDiscountPreflight.ts`: validate the selected code against the existing authoritative endpoint with the actual card/wallet email, cart items, recovery cart and authenticated session. Eight-second timeout; failed validation or unavailable validation removes the offer and asks the shopper to review the changed total.
+- `src/components/checkout/StripeCheckout.tsx`: run preflight before `elements.submit`, ConfirmationToken creation and payment POST. Share this path for Apple Pay, Google Pay and card. Handle late server invalidation for any code, retain the notice across Elements remounts, and require another explicit payment action. Never automatically charge a higher amount. Do not reprice/resubmit uncertain provider-bound payments.
+- `src/hooks/useAutomaticFirstOrderDiscount.ts`: do not immediately restore a rejected NEW20 for the same email; an explicit eligibility retry can recheck it.
+- `src/components/checkout/stripeWalletFailure.ts`: one guard per confirm event, including duplicate handler creation. Hand off completion before `elements.submit`; never invoke `paymentFailed()` for later token/server errors. Cancel and unmount invalidate the active event. A synchronous submission lock stops duplicate confirms/card clicks.
+
+Regression coverage includes returning-customer NEW20, expired/unknown/used/wrong-email manual codes, successful removal followed by a fresh payment request without the code, card parity, expiration between preflight and order creation, duplicate confirms, validator outages, and uncertain-payment preservation. Existing server validation, canonical totals, coupon reservations and idempotency remain enforced.
+
+## Group 2: module-load crashes (6 reports)
+
+| Occurred (Eastern) | Route | Symptom |
+| --- | --- | --- |
+| Nov 19, 7:01:24 AM | `/google-ads-banner` | Safari module import failure |
+| Nov 21, 12:37:29 AM | `/` | Dynamic module fetch failure |
+| Nov 21, 12:37:30 AM | `/` | Same session after recovery |
+| Nov 25, 1:38:35 PM | `/design` | Dynamic module fetch failure |
+| Nov 25, 6:11:09 PM | `/` | Safari module import failure |
+| Nov 30, 5:47:58 AM | `/blog/banner-resolution-dpi-pixel-size-guide` | Dynamic module fetch failure |
+
+All six identify application assets and show recovery attempted. The exact historical HTTP status was not retained, so missing obsolete chunks cannot be distinguished conclusively from transient asset/network failures. Current code already pins bundles to immutable deploy URLs and has Vite/rejection/React-boundary recovery; these protections are retained. This PR closes specific remaining gaps rather than claiming they were absent:
+
+- `index.html`: a small inline handler runs before module entries, so entry-module download failure can recover even when the app's own recovery bundle cannot execute. Own entry modules explicitly request anonymous CORS.
+- `src/lib/chunkRecovery.ts`: one automatic reload per tab session, replacing the five-minute renewable guard; manual retry does not re-arm the automatic guard. Shared pending flag prevents bootstrap/app duplicate navigation, including blocked-storage cases. Global ErrorEvent module failures join the existing Vite, rejection and React-boundary paths. Cache-busted navigation preserves route, query, fragment and saved cart. The `_botf_refresh` URL remains a second loop guard when storage is unavailable.
+- `netlify.toml`: explicit no-cache/no-store/must-revalidate documents at `/`, `/index.html`, `/design`, `/checkout`, `/google-ads-banner` and HTML files. Existing hashed JS/CSS remain public, one-year immutable; missing assets retain the existing 404 routing.
+- `netlify/edge-functions/social-meta-injector.ts`: clean blog HTML gets the same revalidation policy for ordinary Chrome traffic, not just the Apple/bot metadata-response path. Non-HTML responses retain their existing headers.
+
+Tests cover Chrome/Safari signatures, duplicate events, session guard after a day and after navigation, blocked storage, entry-bundle failure before app startup, manual retry, ignored third-party errors, preserved URLs, and HTML-versus-asset cache behavior. Existing Chromium/WebKit recovery browser tests run in PR CI.
+
+## Group 3: opaque script error (1 report)
+
+November 21, 9:02:35 PM Eastern, `/google-ads-banner`: `Script error.` with no source/stack and zero line/column. No fixable source can be established from this evidence. Own build modules already use CORS and the deploy asset responses allow public CORS; explicit entry attributes are retained in this PR. Analytics scripts are third-party owned. Adding anonymous CORS indiscriminately can prevent providers without CORS support from loading, and rehosting Stripe.js is not appropriate. No speculative third-party change or claim of a confirmed fix is made. The report remains visible; future opaque reports are not suppressed or automatically resolved.
+
+## Validation and review
+
+- Full `npm run build` passed: 24 Node checkout-release tests, 152 client checkout/recovery tests, 26 AI regression tests, generated-module checks, client/SSR builds and 20-route prerender verification.
+- Focused checkout, eligibility, wallet lifecycle, chunk recovery, bootstrap and issue-reporter tests.
+- 61 server tests covering first-order eligibility, discount reservation, order rejection and Stripe payment/idempotency behavior.
+- Regression tests added to the build's checkout release gate so future deploys exercise these paths.
+- Repository-wide `tsc --noEmit` is blocked by pre-existing syntax errors in unchanged `src/components/design/BannerEditor.tsx` and `src/lib/auth-insecure.ts`. This PR does not claim a clean whole-repository type check.
+- Native Apple Pay on a physical iPhone is not a live charge test in this work order; mocked Stripe lifecycle tests and CI browser regressions provide the automated coverage. Brandon should review the preview before publishing.
+
+References: [Stripe Express Checkout / ConfirmationToken flow](https://docs.stripe.com/elements/express-checkout-element/accept-a-payment), [Vite load-error guidance](https://vite.dev/guide/build#load-error-handling), [Netlify custom-header limitations](https://docs.netlify.com/manage/routing/headers/).

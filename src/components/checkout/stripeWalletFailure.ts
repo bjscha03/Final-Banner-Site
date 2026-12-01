@@ -1,10 +1,21 @@
 type Failure = { reason: 'fail' | 'invalid_payment_data'; message: string };
 
+type WalletEvent = { paymentFailed?: (failure: Failure) => void };
+const handlers = new WeakMap<WalletEvent, ReturnType<typeof newHandler>>();
+
 /** A native wallet confirm event can be completed only once. Stripe can also
  * close it during token creation or cancellation before our server responds. */
-export function createWalletFailureHandler(event: { paymentFailed?: (failure: Failure) => void }) {
+export function createWalletFailureHandler(event: WalletEvent) {
+  const existing = handlers.get(event);
+  if (existing) return existing;
+  const handler = newHandler(event);
+  handlers.set(event, handler);
+  return handler;
+}
+
+function newHandler(event: WalletEvent) {
   let completed = false;
-  return (failure: Failure) => {
+  const fail = (failure: Failure) => {
     if (completed) return;
     completed = true;
     try {
@@ -19,4 +30,11 @@ export function createWalletFailureHandler(event: { paymentFailed?: (failure: Fa
       if (typeof message !== 'string' || !message.startsWith('Unexpected call to paymentFailed()')) throw error;
     }
   };
+  // Once elements.submit starts, Stripe owns completion of the native sheet.
+  // Calling paymentFailed after token creation/server response can emit an
+  // asynchronous iframe error which cannot be caught here.
+  return Object.assign(fail, {
+    handOff: () => { completed = true; },
+    isActive: () => !completed,
+  });
 }

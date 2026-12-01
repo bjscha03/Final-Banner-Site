@@ -63,6 +63,7 @@ import IsolatedExpressWallet from './IsolatedExpressWallet';
 import { useExpressWalletReadiness } from './useExpressWalletReadiness';
 import CheckoutPaymentBar from './CheckoutPaymentBar';
 import { createWalletFailureHandler } from './stripeWalletFailure';
+import { rememberRejectedWelcomeOffer, validateCheckoutDiscount } from './checkoutDiscountPreflight';
 
 interface StripeCheckoutProps {
   orderIntro?: React.ReactNode;
@@ -301,6 +302,7 @@ const isPaidPayload = (payload: any): boolean => Boolean(
 const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> & {
   signature: string;
   restartCardFields: () => void;
+  onDiscountNotice: (message: string) => void;
 }> = ({
   total,
   onSuccess,
@@ -311,6 +313,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
   onCanonicalQuote,
   signature,
   restartCardFields,
+  onDiscountNotice,
   orderIntro,
   orderSummary,
   alternativePayment,
@@ -380,6 +383,9 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
   const recoveryRef = useRef<StoredStripeCheckout>(initialState);
   const paymentFlightRef = useRef<Promise<void> | null>(null);
   const cardSubmissionRef = useRef(false);
+  const walletSubmissionRef = useRef(false);
+  const activeWalletRef = useRef<ReturnType<typeof createWalletFailureHandler> | null>(null);
+  const handledWalletEventsRef = useRef(new WeakSet<object>());
   const pollingFlightRef = useRef<Promise<void> | null>(null);
   const initialPollStartedForKeyRef = useRef<string | null>(null);
   const keyOnlyRecoveryRef = useRef(isStripeKeyOnlyRecovery(initialState));
@@ -409,6 +415,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      activeWalletRef.current?.handOff();
     };
   }, []);
 
@@ -939,6 +946,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
     submittedCustomerRef.current = submittedCustomer;
     setCheckoutError(null);
     setCheckoutNotice(null);
+    onDiscountNotice('');
     setVerificationMessage(null);
     setIsProcessing(true);
     persistRecovery({ phase: 'confirming' });
@@ -1092,6 +1100,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
     items,
     markPaymentStarted,
     onCanonicalQuote,
+    onDiscountNotice,
     persistRecovery,
     postJson,
     rotateRecovery,
@@ -1102,6 +1111,38 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
     trackCheckoutDetails,
     user?.id,
   ]);
+
+  const recoverRejectedDiscount = useCallback((submittedCustomer: SubmittedCustomer, unavailable = false) => {
+    const code = discountCode?.code;
+    const message = unavailable
+      ? 'We could not verify your discount code, so it has been removed. Review the updated total, then choose your payment method again. No payment was taken.'
+      : 'Your discount code could not be applied and has been removed. Review the updated total, then choose your payment method again. No payment was taken.';
+    // The caller settles the wallet BEFORE any state changes can remount it.
+    resetForRetry(message);
+    if (code) rememberRejectedWelcomeOffer(code, submittedCustomer.email);
+    const draft = { ...readCheckoutCustomerDraft(), email: submittedCustomer.email };
+    writeCheckoutCustomerDraft(draft);
+    setCustomer(draft);
+    onDiscountNotice(message);
+    if (useCartStore.getState().discountCode?.code === code) useCartStore.getState().removeDiscountCode();
+    return message;
+  }, [discountCode?.code, onDiscountNotice, resetForRetry]);
+
+  const checkDiscountBeforePayment = async (submitted: SubmittedCustomer, method: string,
+    failWallet?: ReturnType<typeof createWalletFailureHandler>) => {
+    if (!discountCode?.code) return true;
+    const validation = await validateCheckoutDiscount({
+      code: discountCode.code, email: submitted.email, userId: user?.id || null, items,
+      cartId: getAbandonedCartRecoveryAttribution()?.cartId || getAbandonedCartId() || null,
+    });
+    if (!mountedRef.current || (failWallet && !failWallet.isActive())) return false;
+    if (validation === 'valid') return true;
+    failWallet?.({ reason: 'fail', message: 'The discount could not be applied. Review the updated total before paying.' });
+    trackCheckoutDiagnostic('validation_blocked', { provider: 'stripe', method, stage: 'discount_preflight', code: 'DISCOUNT_CODE_INVALID' });
+    const message = recoverRejectedDiscount(submitted, validation === 'unavailable');
+    onError(Object.assign(new Error(message), { userMessage: message, code: 'DISCOUNT_CODE_INVALID' }));
+    return false;
+  };
 
   const startPayment = useCallback((method: string, submittedCustomer: SubmittedCustomer, paymentElements?: StripeElements) => {
     if (paymentFlightRef.current) return paymentFlightRef.current;
@@ -1121,29 +1162,17 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
           await pollPaymentStatus();
           return;
         }
-        const rejectedWelcomeOffer = error?.code === 'DISCOUNT_CODE_INVALID'
-          && discountCode?.code?.toUpperCase() === 'NEW20'
-          && !hasProviderBinding;
-        const message = rejectedWelcomeOffer
-          ? 'The first-order offer is not available for this email. Review the updated total, then choose your payment method again. No payment was taken.'
+        const rejectedDiscount = error?.code === 'DISCOUNT_CODE_INVALID' && !hasProviderBinding;
+        const message = rejectedDiscount
+          ? recoverRejectedDiscount(submittedCustomer)
           : humanizeStripeError(error);
-        trackCheckoutDiagnostic('provider_error', { provider: 'stripe', method, code: error?.code || error?.details?.providerCode }, {
+        trackCheckoutDiagnostic(rejectedDiscount ? 'validation_blocked' : 'provider_error', { provider: 'stripe', method, code: error?.code || error?.details?.providerCode }, {
           expectedTotalCents: error?.expectedTotalCents, serverTotalCents: error?.serverTotalCents,
           canonicalQuoteApplied: error?.canonicalQuoteApplied, requestId: error?.requestId,
           status: error?.status,
-          stage: error?.code === 'STALE_CART_TOTAL' ? 'price_review_before_charge' : 'payment_submission',
+          stage: rejectedDiscount ? 'discount_review_before_charge' : error?.code === 'STALE_CART_TOTAL' ? 'price_review_before_charge' : 'payment_submission',
         });
         resetForRetry(message);
-        if (rejectedWelcomeOffer) {
-          // A wallet can reveal a returning customer's email for the first
-          // time at confirmation. After the server rejects BEFORE charging,
-          // let the existing eligibility hook reprice that identity. Persist
-          // before the price change remounts Elements; never submit again
-          // automatically or change a payment whose status is unknown.
-          const draft = { ...readCheckoutCustomerDraft(), email: submittedCustomer.email };
-          writeCheckoutCustomerDraft(draft);
-          setCustomer(draft);
-        }
         onError(Object.assign(new Error(message), {
           userMessage: message,
           code: error?.code || null,
@@ -1158,10 +1187,10 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
       });
     paymentFlightRef.current = flight;
     return flight;
-  }, [completePayment, discountCode?.code, onError, pollPaymentStatus, resetForRetry]);
+  }, [completePayment, onError, pollPaymentStatus, recoverRejectedDiscount, resetForRetry]);
 
   const submitCard = async () => {
-    if (disabled || busy || !stripe || !elements || !cardReady || cardNeedsReload || cardSubmissionRef.current || paymentFlightRef.current) return;
+    if (disabled || busy || !stripe || !elements || !cardReady || cardNeedsReload || cardSubmissionRef.current || walletSubmissionRef.current || paymentFlightRef.current) return;
     trackCheckoutDiagnostic('pay_clicked', { provider: 'stripe', method: 'card' });
     const validation = validateCheckoutCustomer(customer);
     if (validation) {
@@ -1184,6 +1213,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
     setIsPreparingCard(true);
     try {
       if (!(await addressCheck.check()) || !mountedRef.current) return;
+      if (!(await checkDiscountBeforePayment(formCustomer(customer), 'card'))) return;
       let submitResult;
       try {
         submitResult = await withStripeStageTimeout(elements.submit());
@@ -1347,7 +1377,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
                 }}
                 onClick={(event: any) => {
                   trackCheckoutDiagnostic('pay_clicked', { provider: 'stripe', method: event.expressPaymentType || 'wallet' });
-                  if (disabled || busy) {
+                  if (disabled || busy || cardSubmissionRef.current || walletSubmissionRef.current || paymentFlightRef.current) {
                     const message = busy
                       ? 'Another payment is already being securely verified. Check its status before trying again.'
                       : 'Please resolve the cart issue above before paying.';
@@ -1366,6 +1396,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
                   shippingRates: getStripeExpressShippingRates(),
                 })}
                 onCancel={() => {
+                  activeWalletRef.current?.handOff();
                   trackCheckoutDiagnostic('wallet_cancelled', { provider: 'stripe', method: 'wallet' });
                   if (!busy) {
                     setCheckoutError(null);
@@ -1376,47 +1407,41 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
                   }
                 }}
                 onConfirm={async (event: any, walletElements) => {
+                  if (handledWalletEventsRef.current.has(event)) return;
+                  handledWalletEventsRef.current.add(event);
                   const failWallet = createWalletFailureHandler(event);
-                  if (!walletElements || busy) {
-                    const message = busy
-                      ? 'Another payment is already being securely verified. Check its status before trying again.'
-                      : 'Secure payment fields are not ready. Close the wallet and try again.';
-                    setCheckoutError(message);
-                    failWallet({ reason: 'fail', message });
+                  if (!walletElements || disabled || busy || cardSubmissionRef.current || walletSubmissionRef.current || paymentFlightRef.current) {
+                    failWallet({ reason: 'fail', message: 'Payment is not ready. Review checkout and try again.' });
                     return;
                   }
-                  const submittedWalletCustomer = walletCustomer(event, customer.phone);
-                  if (!isValidCheckoutPhone(submittedWalletCustomer.phone)) {
-                    const message = requireWalletPhone();
-                    failWallet({ reason: 'invalid_payment_data', message });
-                    return;
-                  }
-                  if (!(await addressCheck.check())) {
-                    failWallet({ reason: 'invalid_payment_data', message: 'Review your delivery address before trying again.' });
-                    return;
-                  }
-                  let submitResult;
+                  walletSubmissionRef.current = true;
+                  activeWalletRef.current = failWallet;
                   try {
-                    submitResult = await withStripeStageTimeout(walletElements.submit());
+                    const submitted = walletCustomer(event, customer.phone);
+                    if (!isValidCheckoutPhone(submitted.phone)) {
+                      failWallet({ reason: 'invalid_payment_data', message: 'Enter a phone number for order updates.' });
+                      requireWalletPhone();
+                      return;
+                    }
+                    if (!(await addressCheck.check())) {
+                      failWallet({ reason: 'invalid_payment_data', message: 'Review your delivery address before trying again.' });
+                      return;
+                    }
+                    if (!(await checkDiscountBeforePayment(submitted, event.expressPaymentType || 'wallet', failWallet))) return;
+                    if (!mountedRef.current || !failWallet.isActive()) return;
+                    // Stripe owns sheet completion from elements.submit onward.
+                    // Server/token failures belong in the checkout UI, never in
+                    // a second paymentFailed call on an already consumed event.
+                    failWallet.handOff();
+                    const result = await withStripeStageTimeout(walletElements.submit());
+                    if (result.error) { setCheckoutError(humanizeStripeError(result.error)); return; }
+                    await startPayment(event.expressPaymentType || 'wallet', submitted, walletElements);
                   } catch (error) {
-                    const message = humanizeStripeError(error);
-                    setCheckoutError(message);
-                    failWallet({ reason: 'fail', message });
-                    return;
-                  }
-                  if (submitResult.error) {
-                    const message = humanizeStripeError(submitResult.error);
-                    setCheckoutError(message);
-                    failWallet({ reason: 'invalid_payment_data', message });
-                    return;
-                  }
-                  try {
-                    await startPayment(event.expressPaymentType || 'wallet', submittedWalletCustomer, walletElements);
-                  } catch (error) {
-                    failWallet({
-                      reason: 'fail',
-                      message: humanizeStripeError(error),
-                    });
+                    failWallet({ reason: 'fail', message: humanizeStripeError(error) });
+                    if (mountedRef.current) setCheckoutError(humanizeStripeError(error));
+                  } finally {
+                    walletSubmissionRef.current = false;
+                    if (activeWalletRef.current === failWallet) activeWalletRef.current = null;
                   }
                 }}
               />
@@ -1656,6 +1681,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
 
 const StripeCheckout: React.FC<StripeCheckoutProps> = ({ publishableKey, total, ...props }) => {
   const [cardFieldsVersion, setCardFieldsVersion] = useState(0);
+  const [discountNotice, setDiscountNotice] = useState<string | null>(null);
   const { items, discountCode, sameDayHitService, saturdayDelivery } = useCartStore();
   const signature = useMemo(() => buildStripeCheckoutSignature({
     total,
@@ -1693,10 +1719,13 @@ const StripeCheckout: React.FC<StripeCheckoutProps> = ({ publishableKey, total, 
   if (!publishableKey || total <= 0) return null;
 
   return (
+    <>
+    {discountNotice && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-slate-900">{discountNotice}</p>}
     <Elements key={`${signature}:${cardFieldsVersion}`} stripe={stripePromise} options={options}>
-      <StripeCheckoutForm {...props} total={total} signature={signature}
+      <StripeCheckoutForm {...props} total={total} signature={signature} onDiscountNotice={setDiscountNotice}
         restartCardFields={() => setCardFieldsVersion(version => version + 1)} />
     </Elements>
+    </>
   );
 };
 

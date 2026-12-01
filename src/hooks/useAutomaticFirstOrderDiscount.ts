@@ -4,6 +4,7 @@ import { useCartStore } from '@/store/cart';
 import { readCheckoutCustomerDraft, CHECKOUT_CUSTOMER_DRAFT_CHANGED } from '@/components/checkout/checkoutCustomerDraft';
 import { readActiveCheckoutMarker } from '@/components/checkout/checkoutPaymentState';
 
+import { DISCOUNT_REJECTED_EVENT, wasWelcomeOfferRejected, clearRejectedWelcomeOffer } from '@/components/checkout/checkoutDiscountPreflight';
 import { FIRST_ORDER_DISCOUNT } from '@/lib/firstOrderPromotion';
 type Eligibility = 'unverified' | 'checking' | 'eligible' | 'ineligible' | 'unavailable';
 type Identity = { id: string; email?: string } | null | undefined;
@@ -35,10 +36,13 @@ export function useAutomaticFirstOrderDiscount({ user, authLoading = false, enab
     };
     let active = true;
     const onAccount = () => { void getCurrentUser().then(next => { if (active) setLiveUser(next); }); };
+    const onRejected = () => setRetry(value => value + 1);
+    window.addEventListener(DISCOUNT_REJECTED_EVENT, onRejected);
     window.addEventListener(CHECKOUT_CUSTOMER_DRAFT_CHANGED, onDraft);
     window.addEventListener('user-changed', onAccount);
     return () => {
       active = false;
+      window.removeEventListener(DISCOUNT_REJECTED_EVENT, onRejected);
       window.removeEventListener(CHECKOUT_CUSTOMER_DRAFT_CHANGED, onDraft);
       window.removeEventListener('user-changed', onAccount);
     };
@@ -76,7 +80,8 @@ export function useAutomaticFirstOrderDiscount({ user, authLoading = false, enab
     return () => { active = false; window.clearTimeout(timer); controller.abort(); };
   }, [enabled, authLoading, key, hasIdentity, userId, email, retry]);
 
-  const status: Eligibility = authLoading || result.key !== key ? 'checking' : result.status;
+  const status: Eligibility = wasWelcomeOfferRejected(email) ? 'ineligible'
+    : authLoading || result.key !== key ? 'checking' : result.status;
   useEffect(() => {
     if (!enabled || status === 'checking') return;
     try { if (readActiveCheckoutMarker()) return; } catch { /* storage may be blocked */ }
@@ -100,6 +105,6 @@ export function useAutomaticFirstOrderDiscount({ user, authLoading = false, enab
       : status === 'checking' ? 'Checking first-order eligibility…'
         : status === 'ineligible' ? 'The first-order offer is not available for this customer. Your price has been updated before payment.'
           : status === 'unavailable' ? 'We could not verify first-order eligibility. The offer has not been applied. Please retry before paying.' : null,
-    retry: () => setRetry(value => value + 1),
+    retry: () => { clearRejectedWelcomeOffer(email); setRetry(value => value + 1); },
   };
 }
