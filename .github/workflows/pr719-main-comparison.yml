@@ -1,0 +1,56 @@
+name: PR 719 main comparison
+on:
+  push:
+    branches:
+      - diagnostic/pr719-main-comparison-20261202
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: compare (${{ matrix.source.label }}, ${{ matrix.project }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        source:
+          - label: main
+            sha: b1f6812eff99ceebbc3057f9106df5669c7a40f7
+          - label: pr719
+            sha: 8022aadb04b7af76ebb9fd0785871f37890a8603
+        project:
+          - chromium-1440x900
+          - chromium-pixel8-portrait
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.source.sha }}
+      - name: Record tested source
+        run: |
+          git rev-parse HEAD
+          git status --short
+          git log -1 --oneline
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Run unchanged builder browser suites
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: comparison-results.json
+        run: >-
+          npx playwright test --config=playwright.preview.config.ts
+          artwork-canvas-controls.playwright.spec.ts
+          compact-banner-builder.playwright.spec.ts
+          mobile-designer-consistency.playwright.spec.ts
+          --project=${{ matrix.project }}
+          --reporter=line,json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr719-comparison-${{ matrix.source.label }}-${{ matrix.project }}
+          path: |
+            test-results/
+            comparison-results.json
+          retention-days: 7
