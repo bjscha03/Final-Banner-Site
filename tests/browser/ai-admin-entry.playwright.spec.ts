@@ -1,3 +1,4 @@
+import { ADMIN_SESSION } from './adminSessionFixture';
 import { expect, test } from '@playwright/test';
 
 test.afterEach(async ({ page }) => {
@@ -5,16 +6,16 @@ test.afterEach(async ({ page }) => {
 });
 
 test('signed admin sees in-place reconnect when the preview proxy rejects status', async ({ page }) => {
-  await page.addInitScript(() => {
+  await page.addInitScript((session) => {
     const admin = {
       id: '00000000-0000-0000-0000-000000000001',
       email: 'ai-admin-browser-test@example.com',
       is_admin: true,
     };
     window.localStorage.setItem('banners_current_user', JSON.stringify(admin));
-    window.localStorage.setItem('banners_server_session', 'browser-test-signed-session');
-    window.sessionStorage.setItem('banners_server_session', 'browser-test-signed-session');
-  });
+    window.localStorage.setItem('banners_server_session', session);
+    window.sessionStorage.setItem('banners_server_session', session);
+  }, ADMIN_SESSION);
 
   await page.route('**/.netlify/functions/ai-designer-status', async (route) => {
     // Reproduce the cold-load window that previously redirected an authorized
@@ -22,8 +23,8 @@ test('signed admin sees in-place reconnect when the preview proxy rejects status
     // prove provider health does not hide admin entry points.
     await new Promise((resolve) => setTimeout(resolve, 300));
     const requestHeaders = await route.request().allHeaders();
-    expect(requestHeaders['x-banners-admin-session']).toBe('browser-test-signed-session');
-    expect(route.request().postDataJSON()).toMatchObject({ adminSessionToken: 'browser-test-signed-session' });
+    expect(requestHeaders['x-banners-admin-session']).toBe(ADMIN_SESSION);
+    expect(route.request().postDataJSON()).toMatchObject({ adminSessionToken: ADMIN_SESSION });
     await route.fulfill({
       status: 403,
       contentType: 'application/json',
@@ -48,11 +49,11 @@ test('admin completes the background brief and generation workflow', async ({ pa
     email: 'ai-admin-browser-test@example.com',
     is_admin: true,
   };
-  await page.addInitScript(({ user }) => {
+  await page.addInitScript(({ user, session }) => {
     window.localStorage.setItem('banners_current_user', JSON.stringify(user));
-    window.localStorage.setItem('banners_server_session', 'browser-test-signed-session');
-    window.sessionStorage.setItem('banners_server_session', 'browser-test-signed-session');
-  }, { user: admin });
+    window.localStorage.setItem('banners_server_session', session);
+    window.sessionStorage.setItem('banners_server_session', session);
+  }, { user: admin, session: ADMIN_SESSION });
 
   await page.route('**/.netlify/functions/ai-designer-status', (route) => route.fulfill({
     status: 200,
@@ -88,7 +89,7 @@ test('admin completes the background brief and generation workflow', async ({ pa
   });
   await page.route('**/.netlify/functions/ai-designer-job', async (route) => {
     const { jobRef, adminSessionToken } = route.request().postDataJSON();
-    expect(adminSessionToken).toBe('browser-test-signed-session');
+    expect(adminSessionToken).toBe(ADMIN_SESSION);
     if (jobRef === briefJobRef) {
       await route.fulfill({
         status: 200,

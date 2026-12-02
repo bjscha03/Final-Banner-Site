@@ -453,16 +453,37 @@
   [headers.values]
   Cache-Control = "public, max-age=31536000, immutable"
 
-# HTML - short cache for updates
+# HTML - revalidate documents; only hashed assets are immutable
 [[headers]]
   for = "/"
   [headers.values]
-  Cache-Control = "public, max-age=0, must-revalidate"
+  Cache-Control = "no-cache, no-store, must-revalidate"
 
 [[headers]]
   for = "/index.html"
   [headers.values]
-  Cache-Control = "public, max-age=0, must-revalidate"
+  Cache-Control = "no-cache, no-store, must-revalidate"
+
+# Clean SPA entry URLs need document rules too; asset rules remain separate.
+[[headers]]
+  for = "/design"
+  [headers.values]
+  Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/checkout"
+  [headers.values]
+  Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/google-ads-banner"
+  [headers.values]
+  Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/*.html"
+  [headers.values]
+  Cache-Control = "no-cache, no-store, must-revalidate"
 
 # Private, transactional, admin, and diagnostic SPA routes must never enter a
 # search index. The response header is authoritative even when a crawler does

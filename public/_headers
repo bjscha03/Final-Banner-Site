@@ -38,3 +38,19 @@
 /*.html
   Content-Type: text/html; charset=UTF-8
   Cache-Control: no-cache, no-store, must-revalidate
+
+# Clean SPA documents use the same policy in production and deploy previews.
+/
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/index.html
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/design
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/checkout
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/google-ads-banner
+  Cache-Control: no-cache, no-store, must-revalidate

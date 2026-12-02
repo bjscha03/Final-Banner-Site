@@ -130,7 +130,7 @@ test('banner finishing preserves the artwork, price and cart through add-another
     await expect(page.getByRole('radio', { name: /Double-sided/ })).toBeVisible();
     await expect(page.locator('#material-section')).toBeVisible();
     await expect(page.getByLabel('Quantity', { exact: true })).toBeVisible();
-    await expect(page.locator('#upload-section').getByRole('button', { name: /I have artwork/ })).toBeVisible();
+    await expect(page.locator('#upload-section').getByRole('button', { name: 'Upload artwork', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /I need a design/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Back to banner', exact: true })).toHaveCount(0);
     await expect(page.locator('#options-section')).toHaveCount(0);
@@ -174,7 +174,7 @@ test('banner finishing preserves the artwork, price and cart through add-another
       await footer.getByRole('button', { name: 'Upload artwork', exact: true }).click();
       // The upload choice must remain visible if the native picker is cancelled.
       // Short artwork pages cannot always scroll the card to the old 180px offset.
-      const uploadChoice = page.locator('#upload-section').getByRole('button', { name: /I have artwork/ });
+      const uploadChoice = page.locator('#upload-section').getByRole('button', { name: 'Upload artwork', exact: true });
       await expect(uploadChoice).toBeInViewport();
       const choiceBox = (await uploadChoice.boundingBox())!;
       const footerBox = (await footer.boundingBox())!;
@@ -191,7 +191,7 @@ test('banner finishing preserves the artwork, price and cart through add-another
   await upload();
   await expect(page.locator('#upload-section .grommet-overlay')).toHaveCount(0);
   const artworkToolbar = page.locator('#upload-section [data-artwork-toolbar=true]');
-  const fitWithAI = artworkToolbar.getByRole('button', { name: 'Fit my banner with AI', exact: true });
+  const fitWithAI = artworkToolbar.getByRole('button', { name: 'Fit with AI', exact: true });
   await expect(fitWithAI).toBeEnabled();
   await expect(artworkToolbar.getByRole('button', { name: /Fill banner/ })).toHaveCount(0);
   await expect(page.getByText('Need a better fit for this size?', { exact: true })).toHaveCount(0);
@@ -199,14 +199,14 @@ test('banner finishing preserves the artwork, price and cart through add-another
   // between separate boundingBox calls while both controls remain aligned.
   const controlTops = await fitWithAI.evaluate(button => {
     const showEntire = Array.from(button.parentElement!.querySelectorAll('button'))
-      .find(candidate => candidate.textContent?.includes('Show entire design'))!;
+      .find(candidate => candidate.textContent?.includes('Show full image'))!;
     return [showEntire.getBoundingClientRect().top, button.getBoundingClientRect().top];
   });
   expect(controlTops[1]).toBe(controlTops[0]);
   await fitWithAI.click();
-  await expect(page.getByRole('dialog', { name: /Fit your design to/ })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /^(?:Fitting your design…|Approve your fitted design|Fit your design)$/ })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: /Fit your design to/ })).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   // A size upgrade must preserve uploaded artwork and remain selected across units.
   await expect(size).toBeVisible();
   await size.getByRole('button', { name: mobile ? "8' × 4' — $111.20" : "8' × 4' — Bigger presence", exact: true }).click();
@@ -518,7 +518,7 @@ for (const route of ['/google-ads-banner', '/design?product=vinyl-banners']) {
       if (mobile) await page.getByTestId('mobile-subtotal-bar').getByRole('button', { name: 'Upload artwork', exact: true }).click();
       else await page.locator('#upload-section').getByRole('button', { name: /Upload your artwork/ }).click();
       if (mobile) {
-        const choice = (await page.locator('#upload-section').getByRole('button', { name: /I have artwork/ }).boundingBox())!;
+        const choice = (await page.locator('#upload-section').getByRole('button', { name: 'Upload artwork', exact: true }).boundingBox())!;
         const header = (await page.locator('[data-site-header]').boundingBox())!;
         const footer = (await page.getByTestId('mobile-subtotal-bar').boundingBox())!;
         expect(choice.y).toBeGreaterThanOrEqual(header.y + header.height);

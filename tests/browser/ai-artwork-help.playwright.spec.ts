@@ -1,32 +1,27 @@
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 
-test('expanded prompt stays above the copy button at narrow and desktop widths', async ({ page }) => {
+test('artwork help keeps its guidance and return control usable at narrow and desktop widths', async ({ page }) => {
   await installDesignerHarness(page, 'ai-help-layout');
   for (const width of [320, 390, 667, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/design', { waitUntil: 'domcontentloaded' });
     if (width < 1024) {
       await expect(page.getByRole('heading', { name: 'Build Your Banner', exact: true })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Open AI artwork help' })).not.toBeVisible();
-      await expect(page.locator('[data-ai-whitespace-warning]')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Need help with your artwork?', exact: true })).toHaveCount(0);
       continue;
     }
-    await page.getByRole('button', { name: "6' × 3' — Most popular", exact: true }).click();
-    await page.getByRole('button', { name: 'Open AI artwork help' }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog.locator('[data-ai-prompt]')).not.toBeVisible();
-    await dialog.getByText('View the full prompt', { exact: true }).click();
-    for (const mode of ['Create New Artwork with AI', 'Fix Existing Artwork with AI']) {
-      await dialog.getByRole('tab', { name: mode, exact: true }).click();
-      const prompt = dialog.locator('[data-ai-prompt]');
-      await expect(prompt).toBeVisible();
-      await expect(prompt).toHaveCSS('overflow-y', 'auto');
-      const promptBox = await prompt.boundingBox();
-      const copyBox = await dialog.getByRole('button', { name: 'Copy Prompt', exact: true }).boundingBox();
-      expect(promptBox!.y + promptBox!.height).toBeLessThan(copyBox!.y);
-      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    }
+    await page.locator('#size-section').getByRole('button', { name: /^6' × 3' —/ }).click();
+    await page.getByRole('button', { name: 'Need help with your artwork?', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Artwork help', exact: true });
+    await expect(dialog).toContainText('72 × 36 inches');
+    await expect(dialog).toContainText('Upload a PNG, JPG, or PDF');
+    await expect(dialog).toContainText('Fit shows the entire image');
+    await expect(dialog.getByRole('button', { name: 'Return to my banner' })).toBeInViewport();
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await dialog.getByRole('button', { name: 'Return to my banner' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('#size-section').getByRole('button', { name: /^6' × 3' —/ })).toHaveAttribute('aria-pressed', 'true');
   }
 });
 
@@ -71,63 +66,45 @@ async function installDesignerHarness(page: Page, scenario: string) {
   });
 }
 
-test('AI artwork help stays optional, updates prompts, copies, and preserves the upload', async ({ page }, testInfo) => {
-  test.skip((page.viewportSize()?.width ?? 0) < 1024, 'AI artwork help is intentionally hidden on smaller screens');
+
+test('artwork help follows the selected size and preserves artwork when opening and dismissing fit', async ({ page }, testInfo) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 1024, 'Desktop upload path; responsive help is covered separately');
   await installDesignerHarness(page, `ai-help-${testInfo.project.name}`);
   await page.goto('/design?product=banner', { waitUntil: 'domcontentloaded' });
-
-  const helpButton = page.getByRole('button', { name: 'Open AI artwork help' });
-  await expect(helpButton).toBeVisible();
-  await helpButton.click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('Choose your banner size above first');
-  await dialog.getByRole('button', { name: 'Close' }).click();
-
   const size = page.locator('#size-section');
-  await size.getByRole('button', { name: "6' × 3' — Most popular", exact: true }).click();
-  await helpButton.click();
-  await expect(dialog.getByText('72 × 36 inches', { exact: true })).toBeVisible();
-  await expect(dialog.locator('[data-ai-prompt]')).toContainText('72:36 shape');
-  await expect(dialog.locator('[data-ai-prompt]')).toContainText('high-quality JPEG/JPG');
-  await dialog.getByPlaceholder(/Grand opening this Saturday/).fill('Grand opening this Saturday');
-  await expect(dialog.locator('[data-ai-prompt]')).toContainText('Grand opening this Saturday');
-  await dialog.getByRole('button', { name: 'Copy Prompt' }).click();
-  await expect(dialog.getByRole('button', { name: 'Copied!' })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close' }).click();
-
-  await size.getByRole('button', { name: "8' × 3'", exact: true }).click();
-  await helpButton.click();
-  await expect(dialog.getByText('96 × 36 inches', { exact: true })).toBeVisible();
-  await expect(dialog.locator('[data-ai-prompt]')).toContainText('96:36 shape');
-  await dialog.getByRole('button', { name: 'Close' }).click();
-
-  await size.getByRole('button', { name: "6' × 3' — Most popular", exact: true }).click();
-  const squareArtwork = await sharp({
-    create: { width: 900, height: 900, channels: 3, background: '#1d4ed8' },
-  }).jpeg().toBuffer();
-  const uploader = page.getByLabel('Upload your artwork', { exact: true }).first();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), uploader.click()]);
+  const help = page.getByRole('button', { name: 'Need help with your artwork?', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Artwork help', exact: true });
+  for (const [label, dimensions] of [[/^6' × 3' —/, '72 × 36 inches'], [/^8' × 3' —/, '96 × 36 inches']] as const) {
+    await size.getByRole('button', { name: label }).click();
+    await help.click();
+    await expect(dialog).toContainText(dimensions);
+    await dialog.getByRole('button', { name: 'Return to my banner' }).click();
+  }
+  await size.getByRole('button', { name: /^6' × 3' —/ }).click();
+  const squareArtwork = await sharp({ create: { width: 900, height: 900, channels: 3, background: '#1d4ed8' } }).jpeg().toBuffer();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('#upload-section').getByRole('button', { name: /Upload your artwork/ }).click(),
+  ]);
   await chooser.setFiles({ name: 'square-artwork.jpg', mimeType: 'image/jpeg', buffer: squareArtwork });
-
   const preview = page.getByAltText('Uploaded artwork preview').first();
   await expect(preview).toBeVisible({ timeout: 30_000 });
-  const previewSource = await preview.getAttribute('src');
-  const warning = page.locator('[data-ai-whitespace-warning]');
-  await expect(warning).toHaveCount(0);
-  await expect(dialog).not.toBeVisible();
-  await helpButton.click();
-  await expect(dialog.getByRole('tab', { name: 'Fix Existing Artwork with AI' })).toHaveAttribute('aria-selected', 'true');
-  await expect(dialog.locator('[data-ai-prompt]')).toContainText('72 × 36 inch vinyl banner');
-  await expect(dialog.locator('[data-ai-prompt]')).toContainText('Do not give me a PNG');
-  await dialog.getByRole('button', { name: 'Close' }).click();
-
-  await expect(preview).toHaveAttribute('src', previewSource || '');
+  const source = await preview.getAttribute('src');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('[data-ai-whitespace-warning]')).toHaveCount(0);
+  await help.click();
+  await expect(dialog.getByRole('button', { name: 'Adjust my uploaded artwork' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Fit my design with AI', exact: true }).click();
+  const fitter = page.getByRole('dialog', { name: /^Fit your design$/ });
+  await expect(fitter).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveAttribute('src', source!);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
 });
 
-test('Google Ads banner page removes the artwork-help dialog', async ({ page }, testInfo) => {
+test('Google Ads banner keeps the optional artwork-help dialog off the paid landing page', async ({ page }, testInfo) => {
   await installDesignerHarness(page, `ai-help-landing-${testInfo.project.name}`);
   await page.goto('/google-ads-banner?product=banner', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('button', { name: 'Open AI artwork help' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Need help with your artwork?', exact: true })).toHaveCount(0);
   await expect(page.locator('#upload-section')).toBeVisible();
 });

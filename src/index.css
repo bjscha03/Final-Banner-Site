@@ -977,7 +977,7 @@ embed[type="application/pdf"] .pdfViewer .toolbar {
     z-index: 1;
     flex: 0 0 auto;
     min-height: 0;
-    max-height: min(48dvh, calc(100dvh - 8rem));
+    max-height: min(48dvh, max(5rem, calc(100% - 12rem)));
     overflow-y: auto;
     overscroll-behavior-y: contain;
     -webkit-overflow-scrolling: touch;

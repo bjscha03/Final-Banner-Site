@@ -1,4 +1,4 @@
-name: Clear superseded specialty PR checks
+name: Clear superseded development PR checks
 
 on:
   pull_request:
@@ -9,11 +9,11 @@ permissions:
 
 jobs:
   clear-superseded-runs:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/specialty-products-catalog'
+    if: github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["feat/specialty-products-catalog","fix/admin-issues-20261201"]'), github.event.pull_request.head.ref)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Cancel only older checks for this specialty pull request
+      - name: Cancel only older checks for this development pull request
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -41,6 +41,7 @@ jobs:
                   data = response.read()
                   return json.loads(data) if data else {}
 
+          current = request(f'/repos/{repo}/actions/runs/{current_run}')
           cancelled = 0
           for status in ('queued', 'in_progress'):
               page = 1
@@ -51,7 +52,7 @@ jobs:
                   })
                   runs = request(f'/repos/{repo}/actions/runs?{query}')['workflow_runs']
                   for run in runs:
-                      if run['id'] == current_run or run['head_sha'] == head:
+                      if run['id'] == current_run or run['head_sha'] == head or run['created_at'] >= current['created_at']:
                           continue
                       if run['head_branch'] != branch or run['head_repository']['full_name'] != repo:
                           continue

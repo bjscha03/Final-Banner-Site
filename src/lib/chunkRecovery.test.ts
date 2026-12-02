@@ -39,12 +39,13 @@ describe('chunk recovery', () => {
     expect(isChunkLoadFailure(new Error('Payment was declined'))).toBe(false);
   });
 
-  it('allows one recovery per guard window', () => {
+  it('allows only one automatic recovery per tab session', () => {
     expect(canAttemptChunkRecovery(null, 50_000)).toBe(true);
     expect(canAttemptChunkRecovery('40000', 50_000)).toBe(false);
     expect(canAttemptChunkRecovery('20000', 50_000)).toBe(false);
-    expect(canAttemptChunkRecovery('20000', 320_000)).toBe(true);
-    expect(canAttemptChunkRecovery('not-a-number', 50_000)).toBe(true);
+    expect(canAttemptChunkRecovery('20000', 320_000)).toBe(false);
+    expect(canAttemptChunkRecovery('20000', 86_400_000)).toBe(false);
+    expect(canAttemptChunkRecovery('not-a-number', 50_000)).toBe(false);
   });
 
   it('reloads exactly once and preserves failed import rejections while avoiding duplicate reloads', () => {
@@ -125,7 +126,7 @@ describe('chunk recovery', () => {
     expect(target.addEventListener).toHaveBeenCalledTimes(6);
   });
 
-  it('forces a cache-busted navigation and clears the automatic recovery guard', () => {
+  it('allows manual recovery without re-arming automatic reloads', () => {
     const removeItem = vi.fn();
     const replace = vi.fn();
     const target = {
@@ -138,7 +139,7 @@ describe('chunk recovery', () => {
 
     reloadLatestVersion(target as unknown as Window, 123456);
 
-    expect(removeItem).toHaveBeenCalledWith('botf_chunk_recovery_at');
+    expect(removeItem).not.toHaveBeenCalled();
     expect(replace).toHaveBeenCalledWith(
       'https://preview.example/checkout?promo=SAVE20&_botf_refresh=123456#payment',
     );
@@ -230,5 +231,37 @@ it('keeps navigation bounded when refreshing an asset hangs', async () => {
   attemptChunkRecovery(target as unknown as Window);
   await vi.advanceTimersByTimeAsync(3050);
   expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+for (const message of ['Importing a module script failed.', 'Failed to fetch dynamically imported module: /assets/Index-old.js']) {
+  it(`recovers global error events: ${message}`, () => {
+    const { target, listeners, reload } = createRecoveryTarget();
+    installChunkRecovery(target as unknown as Window);
+    listeners.get('error')!({ message } as unknown as Event);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+}
+it('shares pending navigation with the early inline bootstrap when storage is blocked', () => {
+  const { target, reload } = createRecoveryTarget();
+  Object.assign(target, { __botfRecoveryPending: true });
+  target.sessionStorage.getItem.mockImplementation(() => { throw new Error('blocked'); });
+  expect(attemptChunkRecovery(target as unknown as Window)).toBe(true);
+  expect(reload).not.toHaveBeenCalled();
+});
+
+it('refreshes observed modulepreloads when Safari supplies no failed resource URL or link error', async () => {
+  vi.useFakeTimers();
+  const { target, listeners, reload } = createRecoveryTarget();
+  const fetch = vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(4) }));
+  Object.assign(target, { fetch, document: { querySelectorAll: () => [
+    { tagName: 'LINK', rel: 'modulepreload', href: 'https://bannersonthefly.com/assets/GoogleAdsBanner-abc.js' },
+    { tagName: 'LINK', rel: 'modulepreload', href: 'https://unrelated.example/assets/analytics.js' },
+  ] } });
+  installChunkRecovery(target as unknown as Window);
+  listeners.get('vite:preloadError')!({ payload: new TypeError('Importing a module script failed.') } as unknown as Event);
+  expect(reload).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith('https://bannersonthefly.com/assets/GoogleAdsBanner-abc.js', expect.objectContaining({ cache: 'reload' }));
   expect(reload).toHaveBeenCalledOnce();
 });

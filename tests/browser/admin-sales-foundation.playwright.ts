@@ -1,3 +1,4 @@
+import { ADMIN_SESSION } from './adminSessionFixture';
 import { expect, test } from '@playwright/test';
 
 test.afterEach(async ({ page }) => {
@@ -337,16 +338,16 @@ function manualReviewQueue(uploaded: boolean, sent: boolean) {
 
 test.beforeEach(async ({ page }, testInfo) => {
   test.skip(!VISUAL_QA_PROJECTS.has(testInfo.project.name), 'Desktop and phone coverage are sufficient for the completed Shadow Mode admin shell.');
-  await page.addInitScript(() => {
+  await page.addInitScript((session) => {
     const admin = {
       id: '00000000-0000-0000-0000-000000000001',
       email: 'outbound-phase3-qa@example.test',
       is_admin: true,
     };
     window.localStorage.setItem('banners_current_user', JSON.stringify(admin));
-    window.localStorage.setItem('banners_server_session', 'outbound-phase3-browser-contract');
-    window.sessionStorage.setItem('banners_server_session', 'outbound-phase3-browser-contract');
-  });
+    window.localStorage.setItem('banners_server_session', session);
+    window.sessionStorage.setItem('banners_server_session', session);
+  }, ADMIN_SESSION);
   let manualBannerUploaded = false;
   let manualEmailSent = false;
   await page.route(MANUAL_BANNER_PUBLIC_URL, async (route) => {
@@ -356,19 +357,19 @@ test.beforeEach(async ({ page }, testInfo) => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname.endsWith('/outbound-sales-status') || pathname.endsWith('/outbound-sales-settings')) {
       const headers = await route.request().allHeaders();
-      expect(headers['x-banners-admin-session']).toBe('outbound-phase3-browser-contract');
+      expect(headers['x-banners-admin-session']).toBe(ADMIN_SESSION);
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(safeStatus) });
       return;
     }
     if (pathname.endsWith('/outbound-sales-prospects')) {
       const headers = await route.request().allHeaders();
-      expect(headers['x-banners-admin-session']).toBe('outbound-phase3-browser-contract');
+      expect(headers['x-banners-admin-session']).toBe(ADMIN_SESSION);
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(shadowQueue) });
       return;
     }
     if (pathname.endsWith('/outbound-sales-activity')) {
       const headers = await route.request().allHeaders();
-      expect(headers['x-banners-admin-session']).toBe('outbound-phase3-browser-contract');
+      expect(headers['x-banners-admin-session']).toBe(ADMIN_SESSION);
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(shadowActivity) });
       return;
     }

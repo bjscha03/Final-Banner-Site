@@ -32,3 +32,18 @@ describe('wallet failure lifecycle', () => {
     expect(() => fail(failure)).toThrow('Provider integration failed');
   });
 });
+
+it('shares the once-only guard across handlers for the same confirm event', () => {
+  const event = { paymentFailed: vi.fn() };
+  createWalletFailureHandler(event)({ reason: 'fail', message: 'Invalid discount' });
+  createWalletFailureHandler(event)({ reason: 'fail', message: 'Repeated callback' });
+  expect(event.paymentFailed).toHaveBeenCalledOnce();
+});
+it('does not call Stripe after handing sheet completion to elements.submit', () => {
+  const event = { paymentFailed: vi.fn() };
+  const fail = createWalletFailureHandler(event);
+  fail.handOff();
+  fail({ reason: 'fail', message: 'Server rejected discount after token creation' });
+  expect(event.paymentFailed).not.toHaveBeenCalled();
+  expect(fail.isActive()).toBe(false);
+});
