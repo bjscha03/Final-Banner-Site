@@ -204,9 +204,9 @@ test('banner finishing preserves the artwork, price and cart through add-another
   });
   expect(controlTops[1]).toBe(controlTops[0]);
   await fitWithAI.click();
-  await expect(page.getByRole('dialog', { name: /^Fit your design$/ })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /^(?:Fitting your design…|Approve your fitted design|Fit your design)$/ })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: /^Fit your design$/ })).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   // A size upgrade must preserve uploaded artwork and remain selected across units.
   await expect(size).toBeVisible();
   await size.getByRole('button', { name: mobile ? "8' × 4' — $111.20" : "8' × 4' — Bigger presence", exact: true }).click();

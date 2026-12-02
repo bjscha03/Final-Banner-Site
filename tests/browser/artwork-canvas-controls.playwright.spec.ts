@@ -36,10 +36,12 @@ async function upload(page: Page, scenario: string, artwork: Buffer, name = 'art
   // manual editing. Exercise that path before the exhaustive resize/undo loop;
   // the dedicated fitting-help suite covers spontaneous prompts and dismissal.
   await page.getByRole('button', { name: 'Fit with AI', exact: true }).click();
-  const fitter = page.getByRole('dialog', { name: /^Fit your design$/ });
+  // Opening/dismissal must work while fitting, after completion, or on retry.
+  // The generation-specific suite separately asserts a successful fitted result.
+  const fitter = page.getByRole('dialog', { name: /^(?:Fitting your design…|Approve your fitted design|Fit your design)$/ });
   await expect(fitter).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(fitter).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.locator('[data-artwork-image="true"]').first().click();
   await expect(page.getByTestId('artwork-selection')).toBeVisible();
   await page.getByTestId('artwork-workspace').scrollIntoViewIfNeeded();
@@ -136,8 +138,9 @@ test('all eight handles, crop, snap, undo and deletion work in the actual banner
     await expect(image).toBeVisible();
   }
   await page.getByRole('button',{name:'Fit with AI',exact:true}).click();
-  await expect(page.getByRole('dialog',{name:/^Fit your design$/})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:/^(?:Fitting your design…|Approve your fitted design|Fit your design)$/})).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   const mobile = (page.viewportSize()?.width || 1440)<1024;
   await page.locator('#size-section').getByRole('button',{name:mobile ? "8' × 4' — $111.20" : "8' × 4' — Bigger presence",exact:true}).click();
   await expect(image).toBeVisible();
