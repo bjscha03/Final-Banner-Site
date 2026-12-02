@@ -33,11 +33,12 @@ describe('RealOrdersStrip', () => {
     expect(html).toContain('Real orders');
     expect(html).toContain('delivered fast');
 
-    expect(deliveryProofImages).toHaveLength(45);
-    expect(new Set(allowedSources).size).toBe(45);
+    expect(deliveryProofImages).toHaveLength(116);
+    expect(new Set(allowedSources).size).toBe(116);
     expect(countMatches(html, /data-real-orders-strip-set="true"/g)).toBe(2);
-    expect(imageTags).toHaveLength(90);
+    expect(imageTags).toHaveLength(232);
     expect(new Set(imageSources)).toEqual(new Set(allowedSources));
+    expect(imageSources).toEqual([...allowedSources, ...allowedSources]);
 
     for (const source of allowedSources) {
       expect(imageSources.filter((candidate) => candidate === source)).toHaveLength(2);
