@@ -9,6 +9,7 @@ import {renderSalesEmail} from '../email-design.mjs';
 import {handler} from '../api.mjs';
 import {routeApproval,retryBusinessOfferDrafts} from '../automation.mjs';
 import {contentHash} from '../recovery-policy.mjs';
+import {replenishQualifiedIntroductions} from '../qualified-intro-supply.mjs';
 import promotion from '../../../netlify/functions/_shared/outreach-business-promotion.cjs';
 import validation from '../../../netlify/functions/_shared/discount-validation.cjs';
 import payments from '../../../netlify/functions/_shared/payment-discount-reservation.cjs';
@@ -160,4 +161,61 @@ test('routine issuance outage retries the same reviewed draft without pending ap
   assert.equal((await sql`SELECT count(*)::int AS n FROM daniel_sales.accounts`)[0].n,1);
   assert.equal((await sql`SELECT count(*)::int AS n FROM daniel_sales.messages`)[0].n,1);
   assert.equal((await sql`SELECT count(*)::int AS n FROM outreach_business_codes`)[0].n,1);
+});
+
+async function retryDraft() {
+  const {p,m}=await draft();
+  const [kb]=await sql`SELECT * FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1`;
+  const meta={outreach_offer_retry:true,requires_approval:false,knowledge_version:kb.version,fact_ids:[Object.keys(kb.facts)[0]],research_review:{approved:true,response_id:'qa-review',content_hash:contentHash(m)}};
+  await sql`UPDATE daniel_sales.contacts SET research=${JSON.stringify({verified:true,recurring_buyer:true,verified_at:TEST_NOW,reviewer:{response_id:'qa-research'}})}::jsonb WHERE id=${p.contact_id}`;
+  await sql`UPDATE daniel_sales.opportunities SET stage='qualified' WHERE id=${p.opportunity_id}`;
+  const [message]=await sql`UPDATE daniel_sales.messages SET ai_metadata=${JSON.stringify(meta)}::jsonb WHERE id=${m.id} RETURNING *`;
+  return {p,message,settings:(await sql`SELECT * FROM daniel_sales.settings WHERE id=1`)[0]};
+}
+
+test('controlled Gmail acceptance cannot select or prepare production retry drafts',async()=>{
+  const {message,settings}=await retryDraft();
+  const result=await retryBusinessOfferDrafts(()=>{throw Error('No production query allowed');},settings,{}, {gmailTest:true});
+  assert.deepEqual(result,{retried:0});
+  assert.equal((await sql`SELECT status FROM daniel_sales.messages WHERE id=${message.id}`)[0].status,'draft');
+  assert.equal((await sql`SELECT count(*)::int AS n FROM outreach_business_codes`)[0].n,0);
+});
+
+test('one retry exception does not stop other drafts and repeated non-offer errors are bounded',async()=>{
+  const a=await retryDraft(),b=await retryDraft();
+  await sql`UPDATE daniel_sales.messages SET updated_at='2026-01-01' WHERE id=${a.message.id}`;
+  let fail=true;
+  const flaky=(strings,...values)=>{if(fail && strings.join('').includes('FROM daniel_sales.knowledge')){fail=false;throw Error('Reviewer dependency temporarily unavailable');}return sql(strings,...values);};
+  flaky.transaction=sql.transaction;
+  await retryBusinessOfferDrafts(flaky,a.settings,{}, {promoSql:sql});
+  assert.equal((await sql`SELECT status FROM daniel_sales.messages WHERE id=${b.message.id}`)[0].status,'queued');
+  for(let i=0;i<2;i++){fail=true;await retryBusinessOfferDrafts(flaky,a.settings,{}, {promoSql:sql});}
+  const [held]=await sql`SELECT ai_metadata,status FROM daniel_sales.messages WHERE id=${a.message.id}`;
+  assert.equal(held.status,'draft');assert.equal(held.ai_metadata.outreach_offer_retry,false);
+  assert.equal(held.ai_metadata.outreach_offer_retry_errors,3);
+});
+
+test('ineligible old retry drafts leave the queue so a newer eligible draft is not starved',async()=>{
+  for(let i=0;i<10;i++){
+    const {m}=await draft();
+    await sql`UPDATE daniel_sales.messages SET ai_metadata='{"outreach_offer_retry":true}'::jsonb,updated_at='2026-01-01' WHERE id=${m.id}`;
+  }
+  const {message,settings}=await retryDraft();
+  await retryBusinessOfferDrafts(sql,settings,{}, {promoSql:sql});
+  assert.equal((await sql`SELECT count(*)::int AS n FROM daniel_sales.messages WHERE ai_metadata->>'outreach_offer_retry'='true'`)[0].n,1);
+  await retryBusinessOfferDrafts(sql,settings,{}, {promoSql:sql});
+  assert.equal((await sql`SELECT status FROM daniel_sales.messages WHERE id=${message.id}`)[0].status,'queued');
+});
+
+test('permanent issuance errors stay held and qualified supply does not rebuild an unavailable offer',async()=>{
+  const {p,message,settings}=await retryDraft();
+  await sql`UPDATE daniel_sales.accounts SET name='東京' WHERE id=${p.id}`;
+  assert.deepEqual(await routeApproval(sql,message,settings,{}, {promoSql:()=>{throw Error('Invalid names must not query checkout');}}),{status:'business_offer_hold',retryable:false});
+  let rewrites=0;
+  const result=await replenishQualifiedIntroductions(sql,{},settings,{promoSql:sql,draft:async()=>{rewrites++;throw Error('No rewrite allowed');}});
+  assert.equal(result.status,'no_eligible_qualified_drafts');assert.equal(rewrites,0);
+  await sql`UPDATE daniel_sales.accounts SET name='Valid Name' WHERE id=${p.id}`;
+  const deterministic=()=>{throw Object.assign(Error('SQL issuance input rejected'),{code:'P0001'});};
+  assert.deepEqual(await routeApproval(sql,message,settings,{}, {promoSql:deterministic}),{status:'business_offer_hold',retryable:false});
+  assert.equal((await sql`SELECT count(*)::int AS n FROM daniel_sales.approvals WHERE decision='pending'`)[0].n,0);
 });

@@ -26,14 +26,18 @@ export async function prepareBusinessOffer(sql, message, {env=environment(),prom
   if(!contact) throw Error('Business offer contact is missing');
   let offer;
   try {
+    if(!String(contact.company || '').toUpperCase().replace(/[^A-Z0-9]/g,'')) {
+      throw Object.assign(Error('Business name cannot form an offer code'),{code:'BUSINESS_OFFER_UNAVAILABLE'});
+    }
     offer=await promotion.issueBusinessCode(promoSql || promotionDatabase(env),{
       accountId:contact.account_id,contactId:contact.id,businessName:contact.company,
     });
   } catch(error) {
-    throw Object.assign(Error('Business offer issuance unavailable'),{code:error.code==='BUSINESS_OFFER_UNAVAILABLE'?error.code:'BUSINESS_OFFER_RETRYABLE'});
+    const permanent=error.code==='BUSINESS_OFFER_UNAVAILABLE' || error.code==='P0001' || /^22/.test(String(error.code || ''));
+    throw Object.assign(Error('Business offer issuance unavailable'),{code:permanent?'BUSINESS_OFFER_UNAVAILABLE':'BUSINESS_OFFER_RETRYABLE'});
   }
   const body=businessOfferBody(message,offer);
-  const metadata={outreach_offer:offer,outreach_rendered_body:body,outreach_offer_retry:false};
+  const metadata={outreach_offer:offer,outreach_rendered_body:body,outreach_offer_retry:false,outreach_offer_hold:null,outreach_offer_retry_errors:0};
   // Persist only separate delivery metadata: independent content-review hashes
   // continue to cover the unmodified draft. Failure here prevents queuing/sending.
   const [saved]=await sql`UPDATE daniel_sales.messages SET ai_metadata=ai_metadata || ${JSON.stringify(metadata)}::jsonb,error=NULL,updated_at=now() WHERE id=${message.id} AND status IN ('draft','pending_approval','queued') RETURNING *`;

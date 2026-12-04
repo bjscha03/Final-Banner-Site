@@ -97,15 +97,27 @@ export async function routeApproval(sql,message,settings,env=process.env,{follow
   // discover another prospect. Retain this exact reviewed draft for retry.
   await sql.transaction([
    sql`UPDATE daniel_sales.approvals SET decision='superseded',decided_at=now(),decided_by='daniel-policy' WHERE message_id=${message.id} AND decision='pending'`,
-   sql`UPDATE daniel_sales.messages SET status='draft',approved_at=NULL,approved_by=NULL,error='Business offer unavailable; no email sent',ai_metadata=ai_metadata || ${JSON.stringify({outreach_offer_retry:error.code==='BUSINESS_OFFER_RETRYABLE'})}::jsonb WHERE id=${message.id} AND status IN ('draft','pending_approval')`
+   sql`UPDATE daniel_sales.messages SET status='draft',approved_at=NULL,approved_by=NULL,error='Business offer unavailable; no email sent',updated_at=now(),ai_metadata=ai_metadata || ${JSON.stringify({outreach_offer_retry:error.code==='BUSINESS_OFFER_RETRYABLE',outreach_offer_hold:error.code==='BUSINESS_OFFER_RETRYABLE'?'retryable':'unavailable'})}::jsonb WHERE id=${message.id} AND status IN ('draft','pending_approval')`
   ]);
   return {status:'business_offer_hold',retryable:error.code==='BUSINESS_OFFER_RETRYABLE'};
  }
 }
 
 export async function retryBusinessOfferDrafts(sql,settings,env,options={}) {
- if(settings.paused || settings.cold_outreach_paused)return {retried:0};
+ if(options.gmailTest || settings.paused || settings.cold_outreach_paused)return {retried:0};
  const drafts=await sql`SELECT * FROM daniel_sales.messages WHERE status='draft' AND kind IN ('intro','followup') AND ai_metadata->>'outreach_offer_retry'='true' ORDER BY updated_at,id LIMIT 10`;
- for(const message of drafts)await routeApproval(sql,message,settings,env,options);
+ for(const message of drafts) {
+  try {
+   const outcome=await routeApproval(sql,message,settings,env,options);
+   if(outcome.status!=='approved' && outcome.retryable!==true) {
+    await sql`UPDATE daniel_sales.messages SET ai_metadata=ai_metadata || ${JSON.stringify({outreach_offer_retry:false,outreach_offer_hold:outcome.status})}::jsonb,updated_at=now() WHERE id=${message.id} AND status='draft'`;
+   }
+  } catch {
+   // Isolate a stale draft or reviewer error from every other message and the
+   // rest of the worker. Rotate retries and bound non-issuance failures.
+   const errors=Number(message.ai_metadata?.outreach_offer_retry_errors || 0)+1;
+   await sql`UPDATE daniel_sales.messages SET ai_metadata=ai_metadata || ${JSON.stringify({outreach_offer_retry:errors<3,outreach_offer_retry_errors:errors,outreach_offer_hold:errors<3?'retryable':'review_required'})}::jsonb,error='Business offer retry held; no email sent',updated_at=now() WHERE id=${message.id} AND status='draft'`;
+  }
+ }
  return {retried:drafts.length};
 }

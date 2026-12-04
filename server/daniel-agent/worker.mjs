@@ -63,7 +63,10 @@ export async function runWorker(env=process.env,options={}){
   // No production or controlled-test option authorizes prospect replies.
   const effectiveSettings={...freshSettings,auto_reply:false,auto_prospect:options.gmailTest?options.discover===true:freshSettings.auto_prospect};
   summary.reconciliation=await reconcile(sql,env,token);
-  summary.businessOfferRetries=await retryBusinessOfferDrafts(sql,effectiveSettings,env,{promoSql:options.promoSql});
+  if(!options.gmailTest) {
+   try {summary.businessOfferRetries=await retryBusinessOfferDrafts(sql,effectiveSettings,env,{promoSql:options.promoSql});}
+   catch {summary.businessOfferRetryError='Business offer retry database unavailable';summary.health='needs_attention';}
+  }
   // Filter before LIMIT so manual reply tasks cannot starve autonomous bumps.
   const tasks=options.gmailTest
    ? await sql`SELECT t.* FROM daniel_sales.tasks t JOIN daniel_sales.contacts c ON c.id=t.contact_id WHERE t.status='pending' AND t.due_at<=now() AND t.kind='followup' AND lower(c.email)=ANY(${testRecipients}::text[]) AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true} ORDER BY t.due_at LIMIT 3`
