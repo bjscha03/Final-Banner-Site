@@ -36,6 +36,19 @@ describe('automatic first-order offer', () => {
     useCartStore.setState({ discountCode: { ...FIRST_ORDER_DISCOUNT, code: 'REVIEW25', discountPercentage: 25, automaticFirstOrder: false } });
     await render(); expect(useCartStore.getState().discountCode?.code).toBe('REVIEW25');
   });
+  it('replaces NEW20 with the issued business offer and preserves it through customer eligibility updates', async () => {
+    await render();
+    expect(useCartStore.getState().discountCode?.code).toBe('NEW20');
+    await act(async () => useCartStore.getState().applyDiscountCode({
+      id: 'business-offer', code: 'MOMMASBBQ25', discountPercentage: 25,
+      discountAmountCents: null, expiresAt: '2099-12-31T23:59:59Z',
+      source: 'discount_codes', campaign: 'daniel-business-25-v1', discountScope: 'order',
+    }));
+    await act(async () => window.dispatchEvent(new CustomEvent(CHECKOUT_CUSTOMER_DRAFT_CHANGED, { detail: { email: 'sample@example.test' } })));
+    await settle();
+    expect(useCartStore.getState().discountCode?.code).toBe('MOMMASBBQ25');
+    expect(useCartStore.getState().discountCode?.discountPercentage).toBe(25);
+  });
   it('rechecks a guest email and removes the discount before returning-customer payment', async () => {
     await render(); vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ valid: false }) } as Response);
     await act(async () => window.dispatchEvent(new CustomEvent(CHECKOUT_CUSTOMER_DRAFT_CHANGED, { detail: { email: 'returning@example.com' } })));

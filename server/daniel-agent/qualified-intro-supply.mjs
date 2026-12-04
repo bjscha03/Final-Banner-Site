@@ -4,7 +4,7 @@ import {routeApproval} from './automation.mjs';
 
 // Rebuild only failed/held introduction drafts for currently verified qualified accounts.
 // Existing approvals, queued/sent messages, and reply threads are never touched.
-export async function replenishQualifiedIntroductions(sql,env,settings,{now=new Date(),draft,review}={}){
+export async function replenishQualifiedIntroductions(sql,env,settings,{now=new Date(),draft,review,promoSql}={}){
  if(settings.paused || settings.cold_outreach_paused || !settings.auto_prospect)return {status:'disabled'};
  const [candidate]=await sql`SELECT o.id AS opportunity_id,c.id AS contact_id,c.research
   FROM daniel_sales.opportunities o
@@ -17,6 +17,7 @@ export async function replenishQualifiedIntroductions(sql,env,settings,{now=new 
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.contacts peer WHERE peer.account_id=c.account_id AND peer.replied_at IS NOT NULL)
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.audit_events e WHERE e.entity_type='opportunity' AND e.entity_id=o.id::text AND e.event_type IN ('qualified_intro_review_failed','qualified_intro_rebuild_failed') AND e.created_at>now()-interval '2 hours')
   AND EXISTS(SELECT 1 FROM daniel_sales.messages old WHERE old.contact_id=c.id AND old.kind='intro' AND old.status='draft')
+  AND NOT EXISTS(SELECT 1 FROM daniel_sales.messages waiting WHERE waiting.contact_id=c.id AND waiting.kind='intro' AND waiting.status='draft' AND (waiting.ai_metadata->>'outreach_offer_retry'='true' OR waiting.ai_metadata->>'outreach_offer_hold' IS NOT NULL))
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.messages m WHERE m.contact_id=c.id AND m.kind='intro' AND m.status IN ('queued','sending','sent','uncertain','pending_approval'))
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.messages m WHERE m.contact_id=c.id AND m.kind='intro' AND m.idempotency_key=('qualified-rebuild:' || c.id::text))
   ORDER BY o.next_action_at,o.id LIMIT 1`;
@@ -33,7 +34,7 @@ export async function replenishQualifiedIntroductions(sql,env,settings,{now=new 
    return {status:'content_rejected'};
   }
   const message=await saveDraft(sql,{...generated,idempotency_key:'qualified-rebuild:'+candidate.contact_id},'daniel-worker');
-  const outcome=await routeApproval(sql,message,settings,env);
+  const outcome=await routeApproval(sql,message,settings,env,{promoSql});
   await audit(sql,'daniel-worker','qualified_intro_rebuilt','opportunity',candidate.opportunity_id,
    {message_id:message.id,approval_status:outcome.status,no_send_bypass:true});
   return {status:'reviewed',approvalStatus:outcome.status};

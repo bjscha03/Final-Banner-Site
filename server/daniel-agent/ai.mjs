@@ -43,7 +43,9 @@ export async function generateDraft(
     ? companyEvidence.facts.find(f=>String(f.quote||'').trim().length>=20)
     : null;
   if(kind==='intro' && !anchorQuote)throw Error('Introduction lacks a usable verified operating detail');
-  const teamOffer = await ensureTeamOffer(sql, c, env);
+  // Outreach offers are issued atomically at queuing, never invented by AI.
+  // Keep the legacy offer only for historical, manually handled reply drafts.
+  const teamOffer = kind === 'reply' ? await ensureTeamOffer(sql, c, env) : null;
   if (!env.OPENAI_API_KEY)
     throw Object.assign(Error("OpenAI is not configured"), { status: 503 });
   const approvedFactKeys=Object.keys(kb.facts);
@@ -142,7 +144,7 @@ Return exactly one JSON object matching the supplied draft_metadata_contract. re
       "AI introduction invented prior contact or contains prohibited company counts. Regenerate the draft.",
     );
   }
-  if (teamOffer && /25\s*(?:%|percent)\s*(?:off|discount)/i.test(draft.body) && attempt < 1) {
+  if ((teamOffer || ['intro','followup'].includes(kind)) && /25\s*(?:%|percent)\s*(?:off|discount)/i.test(draft.body) && attempt < 1) {
     return generateDraft(sql, contactId, kind, env, fetcher, attempt + 1,
       [reviewFeedback, "Remove discount, percentage and code wording. The server owns any approved offer. For a reply, answer the customer's actual message without repeating the sales pitch."].filter(Boolean).join("\n"));
   }

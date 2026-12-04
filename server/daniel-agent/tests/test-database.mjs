@@ -1,5 +1,6 @@
 import {PGlite} from '@electric-sql/pglite';
 import {migrate} from '../migrate.mjs';
+import {installPromoFixture} from './promo-test-schema.mjs';
 export const TEST_NOW='2026-11-03T17:00:00.000Z';
 // TEST ONLY: isolated in-memory PostgreSQL. No application import or Neon URL.
 // Substitute only the clock source; execute the actual weekday, timezone,
@@ -26,6 +27,7 @@ export async function createTestDatabase({clock=TEST_NOW,pacing=false,strictCont
   return result;
  };
  await migrate(sql);installing=false;
+ await installPromoFixture(db);
  await db.query('UPDATE daniel_test.clock SET value=$1::timestamptz',[clock]);
  // PGlite is single-session; this is NOT a real concurrency proof.
  await db.exec('CREATE OR REPLACE FUNCTION pg_advisory_xact_lock(integer,integer) RETURNS void LANGUAGE sql AS $$ SELECT NULL::void $$');

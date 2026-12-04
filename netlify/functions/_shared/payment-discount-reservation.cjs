@@ -157,6 +157,13 @@ async function claimNew20(sql, order) {
 }
 
 async function claimStoredCode(sql, order, code) {
+  const [coupon]=await sql`SELECT campaign FROM discount_codes WHERE UPPER(code)=${code}`;
+  const outreach=require('./outreach-business-promotion.cjs');
+  if(coupon?.campaign===outreach.CAMPAIGN) {
+    return await outreach.claimBusinessCode(sql,order,code)
+      ? {ok:true,claimed:true,kind:'stored'}
+      : conflict('DISCOUNT_RESERVATION_CONFLICT','This discount is no longer available or is reserved by another checkout.',code);
+  }
   // Stored codes have a single shared row, so this conditional UPDATE is the
   // atomic cross-provider compare-and-set. There is deliberately no
   // time-based stealing: an old binding may represent a captured payment whose
@@ -337,6 +344,10 @@ async function completePaymentDiscount(sql, order) {
     RETURNING code, cart_id, campaign
   `;
   if (completed.length) {
+    const outreach = require('./outreach-business-promotion.cjs');
+    if (completed[0].campaign === outreach.CAMPAIGN) {
+      await outreach.recordBusinessRedemption(sql, order);
+    }
     if (completed[0].cart_id) {
       await logRecoveryDiscountConsumption(sql, order, completed[0]);
     }

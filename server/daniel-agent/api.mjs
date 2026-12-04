@@ -114,7 +114,7 @@ export async function handler(req, context = {}, deps = {}) {
         result=await store.saveDraft(sql,input,s.actor);break;
       case '/api/daniel/draft/edit': {
         const id=v.uuid(input.id);
-        const [m]=await sql`UPDATE daniel_sales.messages SET subject=${v.text(input.subject,'Subject',250)},body=${v.text(input.body,'Message',12000)},due_at=${v.date(input.due_at || new Date().toISOString())},status='draft',approved_at=NULL,approved_by=NULL,updated_at=now() WHERE id=${id} AND status IN ('draft','queued','pending_approval') RETURNING id`;
+        const [m]=await sql`UPDATE daniel_sales.messages SET subject=${v.text(input.subject,'Subject',250)},body=${v.text(input.body,'Message',12000)},due_at=${v.date(input.due_at || new Date().toISOString())},status='draft',approved_at=NULL,approved_by=NULL,ai_metadata=ai_metadata-'outreach_rendered_body',updated_at=now() WHERE id=${id} AND status IN ('draft','queued','pending_approval') RETURNING id`;
         if(!m)v.fail('Message can no longer be edited',409);
         await sql`UPDATE daniel_sales.approvals SET decision='superseded',decided_at=now(),decided_by=${s.actor} WHERE message_id=${id} AND decision='pending'`;
         await store.audit(sql,s.actor,'draft_edited','message',id);result=m;break;
@@ -135,12 +135,12 @@ export async function handler(req, context = {}, deps = {}) {
           result={status:'legacy_hold',reason:'Existing legacy approval records are preserved and require individual review.'};break;
         }
         const [message]=await sql`SELECT * FROM daniel_sales.messages WHERE id=${id}`;
-        result=await routeApproval(sql,message,settings,env);break;
+        result=await routeApproval(sql,message,settings,env,{promoSql:deps.promoSql});break;
       }
       case '/api/daniel/approval/decide': {
         const [message]=await sql`SELECT m.kind FROM daniel_sales.approvals a JOIN daniel_sales.messages m ON m.id=a.message_id WHERE a.id=${v.uuid(input.id)}`;
         if(input.decision==='approved' && message?.kind==='reply')v.fail('Prospect replies cannot be approved for Daniel to send; use the shared BOF mailbox.',409);
-        result=await store.decide(sql,input.id,input.decision,input.note,s.actor);break;
+        result=await store.decide(sql,input.id,input.decision,input.note,s.actor,{env,promoSql:deps.promoSql});break;
       }
       case '/api/daniel/suppress':
         result=await store.suppress(sql,input.email,input.reason,s.actor);break;

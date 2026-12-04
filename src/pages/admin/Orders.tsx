@@ -1685,6 +1685,7 @@ const AdminOrderRow: React.FC<AdminOrderRowProps> = ({
         <div className="min-w-0 space-y-3">
           <OrderDeliveryEstimate order={order} />
           <div><div className="text-xs font-medium uppercase tracking-wide text-gray-500">Order Total</div><div className={`text-lg font-bold ${ORDER_ACCENT_TEXT_CLASS}`}>{usd(getDisplayOrderTotalCents(order as any) / 100)}</div></div>
+          {order.discount_code && <div className="text-xs text-slate-700">Promo code: <span className="font-semibold break-all">{order.discount_code}</span></div>}
           {(() => {
             if (detailRequired) {
               return detailError ? <div className="text-xs text-slate-500">Cost details unavailable</div> : null;

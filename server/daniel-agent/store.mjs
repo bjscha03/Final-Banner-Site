@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as v from "./validation.mjs";
+import { prepareBusinessOffer } from './business-offer.mjs';
 export async function audit(sql, actor, event, type, id, data = {}) {
   await sql`INSERT INTO daniel_sales.audit_events(entity_type,entity_id,event_type,actor,metadata_json) VALUES(${type},${String(id)},${event},${actor},${JSON.stringify(data)}::jsonb)`;
 }
@@ -59,9 +60,14 @@ export async function requestApproval(sql, id, actor) {
   await audit(sql, actor, "approval_requested", "message", id);
   return { ok: true };
 }
-export async function decide(sql, id, decision, note, actor) {
+export async function decide(sql, id, decision, note, actor, offerOptions = {}) {
   v.uuid(id);
   if (!["approved", "rejected"].includes(decision)) v.fail("Invalid decision");
+  if (decision === 'approved') {
+    const [message] = await sql`SELECT m.* FROM daniel_sales.messages m JOIN daniel_sales.approvals a ON a.message_id=m.id WHERE a.id=${id} AND a.decision='pending' AND m.status='pending_approval'`;
+    if (!message) v.fail('Approval already decided or message no longer eligible',409);
+    await prepareBusinessOffer(sql,message,offerOptions);
+  }
   const rows =
     await sql`WITH a AS (UPDATE daniel_sales.approvals SET decision=${decision},decided_by=${actor},decided_at=now(),decision_note=${String(note || "").slice(0, 2000)} WHERE id=${id} AND decision='pending' AND EXISTS(SELECT 1 FROM daniel_sales.messages m WHERE m.id=message_id AND m.status='pending_approval') RETURNING message_id), changed AS (UPDATE daniel_sales.messages SET status=${decision === "approved" ? "queued" : "draft"},approved_at=${decision === "approved" ? new Date().toISOString() : null}::timestamptz,approved_by=${decision === "approved" ? actor : null},updated_at=now() WHERE id IN (SELECT message_id FROM a) AND status='pending_approval' RETURNING id) INSERT INTO daniel_sales.audit_events(entity_type,entity_id,event_type,actor,metadata_json) SELECT 'approval',${id},${decision},${actor},${JSON.stringify({ note })}::jsonb FROM changed RETURNING id`;
   if (!rows.length)

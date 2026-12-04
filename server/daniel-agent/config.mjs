@@ -1,5 +1,7 @@
 export function environment(context = globalThis.Netlify?.context) {
   const keys = [
+    "DATABASE_URL",
+    "NETLIFY_DATABASE_URL",
     "DANIEL_DATABASE_URL",
     "DANIEL_LOCAL_DEV",
     "DANIEL_SESSION_SECRET",

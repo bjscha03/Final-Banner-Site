@@ -1,12 +1,13 @@
+import {decide,dispatch,runWorker,routeApproval} from './outreach-test-dependencies.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {createTestDatabase,TEST_NOW} from './test-database.mjs';
-import {createProspect,saveDraft,requestApproval,decide,suppress} from '../store.mjs';
-import {dispatch,finish} from '../dispatch.mjs';
+import {createProspect,saveDraft,requestApproval,suppress} from '../store.mjs';
+import {finish} from '../dispatch.mjs';
 import {ingest} from '../mail-sync.mjs';
-import {runWorker} from '../worker.mjs';
-import {routeApproval,businessException} from '../automation.mjs';
+
+import {businessException} from '../automation.mjs';
 import {handler} from '../api.mjs';
 import {MIGRATION_FILES,statements} from '../migrate.mjs';
 import {DRAFT_CONTRACT,contentHash,followupHash} from '../recovery-policy.mjs';

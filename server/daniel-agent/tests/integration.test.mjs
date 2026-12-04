@@ -1,8 +1,9 @@
+import {decide,dispatch,runWorker} from './outreach-test-dependencies.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createTestDatabase,TEST_NOW} from './test-database.mjs';
-import {createProspect,saveDraft,requestApproval,decide,suppress} from '../store.mjs';
-import {dispatch,reconcile} from '../dispatch.mjs';
+import {createProspect,saveDraft,requestApproval,suppress} from '../store.mjs';
+import {reconcile} from '../dispatch.mjs';
 import {ingest,syncMailbox} from '../mail-sync.mjs';
 import {handler} from '../api.mjs';
 import {seal,unseal} from '../auth.mjs';
@@ -10,7 +11,7 @@ import {scheduleMeeting,ics} from '../scheduling.mjs';
 import {generateDraft} from '../ai.mjs';
 import {mode} from '../config.mjs';
 import {enqueueRun} from '../jobs.mjs';
-import {runWorker} from '../worker.mjs';
+
 let db,sql,fixture,n=0;
 const now=new Date(TEST_NOW);
 const env={DANIEL_ALLOWED_HOST:'preview.test',DANIEL_AGENT_MODE:'preview',DANIEL_ADMIN_PASSWORD:'test-password-only',DANIEL_SESSION_SECRET:'test-encryption-key-longer-than-32-characters'};
@@ -216,16 +217,16 @@ test('standalone reviewed research never overrides the persisted global sending 
  const c={company:'Independent Regional Accounts',website:'https://regional.example.com',email:'marketing@regional.example.com',segment:'regional restaurant group',recurring_buyer:true,opportunity:'Consistent seasonal banners across locations',contact_url:'https://regional.example.com/contact',facts:[{url:'https://regional.example.com/about',quote:'Our group operates twelve restaurants across the United States.'},{url:'https://regional.example.com/contact',quote:'Our marketing team welcomes general business inquiries.'}]};
  const researcher=async(_env,instructions)=>(instructions.startsWith('Independently search')||instructions.startsWith('Extract a verified'))?{value:c,responseId:'research-search'}:{value:{approved:true,reason:'Evidence and original content verified'},responseId:'review'};
  const [kb]=await sql`SELECT * FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1`;await sql`UPDATE daniel_sales.settings SET paused=true WHERE id=1`;
- const r=await discover(sql,env,{auto_prospect:true},{now,research:researcher,readPage:async url=>({url,text:(c.facts.find(x=>x.url===url)?.quote||c.facts.map(x=>x.quote).join(' '))+' marketing@regional.example.com'}),draft:async(_,id)=>({contact_id:id,kind:'intro',subject:'Seasonal restaurant entrance banners',body:'For your verified restaurant events, a reusable vinyl entrance banner could guide visitors toward check-in. Would a restaurant-event entrance layout mockup be useful?',ai_metadata:{requires_approval:false,knowledge_version:kb.version,fact_ids:['products']}})});
+ const r=await discover(sql,env,{auto_prospect:true},{promoSql:sql,now,research:researcher,readPage:async url=>({url,text:(c.facts.find(x=>x.url===url)?.quote||c.facts.map(x=>x.quote).join(' '))+' marketing@regional.example.com'}),draft:async(_,id)=>({contact_id:id,kind:'intro',subject:'Seasonal restaurant entrance banners',body:'For your verified restaurant events, a reusable vinyl entrance banner could guide visitors toward check-in. Would a restaurant-event entrance layout mockup be useful?',ai_metadata:{requires_approval:false,knowledge_version:kb.version,fact_ids:['products']}})});
  assert.equal(r.status,'completed');const [m]=await sql`SELECT * FROM daniel_sales.messages WHERE id=${r.messageId}`;assert.equal(m.status,'queued');assert.equal(m.approved_by,'daniel-policy');
  assert.equal((await sql`SELECT paused FROM daniel_sales.settings WHERE id=1`)[0].paused,true);assert.equal((await sql`SELECT * FROM daniel_sales.claim_message(${m.id},25)`).length,0);
- assert.equal((await discover(sql,env,{auto_prospect:true},{now,research:()=>{throw Error('Should not research same slot twice');}})).status,'already_researched_this_slot');
+ assert.equal((await discover(sql,env,{auto_prospect:true},{promoSql:sql,now,research:()=>{throw Error('Should not research same slot twice');}})).status,'already_researched_this_slot');
 });
 test('autonomous discovery retries an unavailable source without weakening qualification',async()=>{
  const {discover}=await import('../discovery.mjs');let attempts=0;const [kb]=await sql`SELECT * FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1`;
  const candidate=()=>({company:'Recurring Property Group '+attempts,website:'https://property'+attempts+'.example.com',email:'info@property'+attempts+'.example.com',segment:'regional property manager',recurring_buyer:true,opportunity:'Repeat property event banners',contact_url:'https://property'+attempts+'.example.com/contact',facts:[{url:'https://property'+attempts+'.example.com/about',quote:'We manage forty commercial properties throughout the United States.'},{url:'https://property'+attempts+'.example.com/contact',quote:'Our general office welcomes business inquiries from companies.'}]});
  const research=async(_env,instructions)=>{if(instructions.startsWith('Independently search')){attempts++;return{value:candidate(),responseId:'source-'+attempts};}if(instructions.startsWith('Extract a verified'))return{value:candidate(),responseId:'extraction'};return{value:{approved:true,reason:'Verified'},responseId:'independent-review'};};
- const r=await discover(sql,env,{auto_prospect:true},{now,research,readPage:async url=>{if(attempts===1)throw Error('Evidence page unavailable');return{url,text:(candidate().facts.find(x=>x.url===url)?.quote||candidate().facts.map(x=>x.quote).join(' '))+' '+candidate().email};},draft:async(_,id)=>({contact_id:id,kind:'intro',subject:'Reusable property event banners',body:'Would vinyl banners help identify entrances for your property events?',ai_metadata:{requires_approval:false,knowledge_version:kb.version,fact_ids:['products']}})});
+ const r=await discover(sql,env,{auto_prospect:true},{promoSql:sql,now,research,readPage:async url=>{if(attempts===1)throw Error('Evidence page unavailable');return{url,text:(candidate().facts.find(x=>x.url===url)?.quote||candidate().facts.map(x=>x.quote).join(' '))+' '+candidate().email};},draft:async(_,id)=>({contact_id:id,kind:'intro',subject:'Reusable property event banners',body:'Would vinyl banners help identify entrances for your property events?',ai_metadata:{requires_approval:false,knowledge_version:kb.version,fact_ids:['products']}})});
  assert.equal(attempts,2);assert.equal(r.status,'completed');assert.equal((await sql`SELECT status FROM daniel_sales.messages WHERE id=${r.messageId}`)[0].status,'queued');assert.equal((await sql`SELECT count(*)::int AS n FROM daniel_sales.accounts WHERE website='https://property1.example.com'`)[0].n,0);
 });
 test('cold introduction regenerates a misleading numeric company-footprint claim',async()=>{
@@ -280,23 +281,23 @@ test('reply prohibition remains after historical rolling-throttle windows expire
  await sql`UPDATE daniel_sales.messages SET sent_at=now()-interval '2 hours' WHERE contact_id=${f.contact_id} AND status='sent'`;
  assert.equal((await sql`SELECT * FROM daniel_sales.claim_message(${f.m.id},15)`).length,0);
 });
-test('company offer is persisted for introductions, reused, and remains independently reviewed without approving other discounts',async()=>{
+test('AI introduction stays independently reviewed and leaves offer issuance to the queue',async()=>{
  const {introductionEligible}=await import('../automation.mjs'),{contentHash}=await import('../recovery-policy.mjs'),p=await prospect(),e={...env,OPENAI_API_KEY:'test-key',DANIEL_PROMO_SIGNING_SECRET:'test-only-team-offer-key-at-least-32-characters'};
  const fetcher=async(_url,request)=>{const prompt=JSON.parse(request.body).messages[0].content;assert.match(prompt,/Louisville/);assert.match(prompt,/invent.*deadlines/);return Response.json({model:'test-model',choices:[{message:{content:JSON.stringify({subject:'A banner idea for your next opening',body:'Hi team,\n\nYour event calendar made me think of reusable entrance signage. We offer 24-hour vinyl-banner production and free next-day air shipping for qualifying orders. Would reusable entrance banners fit your event setup?',classification:'routine_product',requires_approval:false,reason:'Approved product facts',fact_ids:['vinyl_banner_production']})}}]});};
  const one=await generateDraft(sql,p.contact_id,'intro',e,fetcher),two=await generateDraft(sql,p.contact_id,'intro',e,fetcher);
- assert.equal(one.ai_metadata.team_offer.code,two.ai_metadata.team_offer.code);assert.match(one.body,/25% off sitewide/);assert.match(one.body,/as often as you like/);
+ assert.equal(one.ai_metadata.team_offer,null);assert.equal(two.ai_metadata.team_offer,null);assert.doesNotMatch(one.body,/25%|as often as you like/);
  const [kb]=await sql`SELECT * FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1`;
  const research={verified:true,recurring_buyer:true,verified_at:new Date().toISOString(),reviewer:{response_id:'test-research'}};
  assert.equal(one.requires_approval,false);assert.equal(!!introductionEligible(one,kb,research,new Date(),e),false);
  one.ai_metadata.research_review={approved:true,response_id:'test-independent-review',content_hash:contentHash(one)};
  assert.equal(!!introductionEligible(one,kb,research,new Date(),e),true);
- const [a]=await sql`SELECT team_offer FROM daniel_sales.accounts WHERE id=${p.id}`;assert.equal(a.team_offer.code,one.ai_metadata.team_offer.code);
+ const [a]=await sql`SELECT team_offer FROM daniel_sales.accounts WHERE id=${p.id}`;assert.equal(a.team_offer,null);
  const unsafe={...one,body:one.body+' We can also give you 40% off.',ai_metadata:{...one.ai_metadata}};
  unsafe.ai_metadata.research_review={approved:true,response_id:'test-independent-review',content_hash:contentHash(unsafe)};
  assert.equal(!!introductionEligible(unsafe,kb,research,new Date(),e),false);
 });
-test('model-written duplicate offer is regenerated before the exact server offer is appended to an introduction',async()=>{
+test('model-written offer is regenerated so only dispatch adds the issued offer',async()=>{
  const p=await prospect(),e={...env,OPENAI_API_KEY:'test-key',DANIEL_PROMO_SIGNING_SECRET:'test-only-team-offer-key-at-least-32-characters'};let calls=0;
  const fetcher=async(_url,request)=>{calls++;if(calls===2)assert.match(request.body,/Remove discount/);return Response.json({choices:[{message:{content:JSON.stringify({subject:'Signage for your next event',body:calls===1?'Try 25% off for your team.':'Would a reusable entrance banner help at your events?',classification:'routine_product',requires_approval:false,fact_ids:[],reason:'Controlled duplicate-offer fixture'})}}]});};
- const draft=await generateDraft(sql,p.contact_id,'intro',e,fetcher);assert.equal(calls,2);assert.equal(draft.requires_approval,false);assert.equal((draft.body.match(/25%/g)||[]).length,1);
+ const draft=await generateDraft(sql,p.contact_id,'intro',e,fetcher);assert.equal(calls,2);assert.equal(draft.requires_approval,false);assert.equal((draft.body.match(/25%/g)||[]).length,0);
 });
