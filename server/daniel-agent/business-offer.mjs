@@ -1,0 +1,37 @@
+import { neon } from '@neondatabase/serverless';
+import promotion from '../../netlify/functions/_shared/outreach-business-promotion.cjs';
+import { offerText as legacyOfferText } from './team-offer.mjs';
+import { environment } from './config.mjs';
+
+export function promotionDatabase(env) {
+  const url=env.DATABASE_URL || env.NETLIFY_DATABASE_URL;
+  if (!url) throw Error('Checkout promotion database is not configured');
+  // Never use DANIEL_DATABASE_URL: checkout reads a separate database.
+  return neon(url);
+}
+
+export function businessOfferBody(message, offer) {
+  if (!offer || offer.status!=='issued' || !/^[A-Z0-9]+$/.test(offer.code)) throw Error('An issued business offer is required');
+  let body=String(message.body);
+  // Retain reviewed copy byte-for-byte except an exact obsolete server offer.
+  // Never add the old unlimited/sitewide claims to the new first-banner line.
+  if(message.ai_metadata?.team_offer?.code) body=body.replace(legacyOfferText(message.ai_metadata.team_offer.code),'').trim();
+  body=body.replace(/^Your code: [A-Z0-9]+ — 25% off your first banner\.$/gm,'').trim();
+  return body+'\n\n'+promotion.offerText(offer.code);
+}
+
+export async function prepareBusinessOffer(sql, message, {env=environment(),promoSql}={}) {
+  if(!['intro','followup'].includes(message.kind)) return message;
+  const [contact]=await sql`SELECT c.id,c.account_id,a.name AS company FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${message.contact_id}`;
+  if(!contact) throw Error('Business offer contact is missing');
+  const offer=await promotion.issueBusinessCode(promoSql || promotionDatabase(env),{
+    accountId:contact.account_id,contactId:contact.id,businessName:contact.company,
+  });
+  const body=businessOfferBody(message,offer);
+  const metadata={outreach_offer:offer,outreach_rendered_body:body};
+  // Persist only separate delivery metadata: independent content-review hashes
+  // continue to cover the unmodified draft. Failure here prevents queuing/sending.
+  const [saved]=await sql`UPDATE daniel_sales.messages SET ai_metadata=ai_metadata || ${JSON.stringify(metadata)}::jsonb,updated_at=now() WHERE id=${message.id} AND status IN ('draft','pending_approval','queued') RETURNING *`;
+  if(!saved) throw Error('Message changed before business offer was attached');
+  return saved;
+}

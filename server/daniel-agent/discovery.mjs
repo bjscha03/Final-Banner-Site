@@ -109,7 +109,7 @@ export async function reviewedIntroduction(sql,env,contactId,evidence,{gmailTest
  }
  return generated;
 }
-export async function discover(sql,env,settings,{gmailTest=false,now=new Date(),runId, research=modelJSON,readPage=readPublicPage,draft=generateDraft}={}) {
+export async function discover(sql,env,settings,{gmailTest=false,now=new Date(),runId, research=modelJSON,readPage=readPublicPage,draft=generateDraft,promoSql}={}) {
   if(settings.paused || !settings.auto_prospect)return {status:'disabled'};
   if(settings.cold_outreach_paused)return {status:'cold_outreach_paused'};
   if(!gmailTest&&(!easternBusinessDay(now)||reportDue(now)))return {status:'outside_business_hours'};
@@ -175,7 +175,7 @@ export async function discover(sql,env,settings,{gmailTest=false,now=new Date(),
     await sql`UPDATE daniel_sales.opportunities SET stage='qualified' WHERE id=${p.opportunity_id}`;
     const generated=await reviewedIntroduction(sql,env,p.contact_id,evidence,{gmailTest,runId:run.id,research,draft});
     const m=await saveDraft(sql,{...generated,idempotency_key:'discovery:'+p.contact_id},'daniel-research');
-    const approval=await routeApproval(sql,m,settings,env);
+    const approval=await routeApproval(sql,m,settings,env,{promoSql});
     await sql`UPDATE daniel_sales.discovery_runs SET status='completed',completed_at=now(),evidence=${JSON.stringify({contact_id:p.contact_id,message_id:m.id,...evidence})}::jsonb WHERE id=${run.id}`;
     await audit(sql,'daniel-research','research_completed','account',p.id,{research:run.id,message:m.id,approval_status:approval?.status});
     return {status:'completed',approvalStatus:approval?.status,contactId:p.contact_id,messageId:m.id,company:c.company,originalRecipient:c.email,testRecipient:gmailTest?qa[0]:undefined};

@@ -233,6 +233,11 @@ async function validateDiscountForCheckout({
   if (!rows.length) return invalidResult('Invalid discount code');
 
   const discount = rows[0];
+  const outreach = require('./outreach-business-promotion.cjs');
+  if (discount.campaign === outreach.CAMPAIGN
+      && !await outreach.validateIssuedBusinessCode(sql, discount)) {
+    return invalidResult('This business code has not been issued or is no longer available');
+  }
   if (!LARGE_BANNER_PROMOTION_ENABLED && discount.campaign === LARGE_BANNER_RECOVERY_CAMPAIGN) return invalidResult('This large-banner promotion has ended');
   const boundEmail = discount.email ? String(discount.email).trim().toLowerCase() : null;
   const recoveryOffer = Boolean(discount.cart_id);

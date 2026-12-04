@@ -37,7 +37,7 @@ export function introductionEvidenceEligible(message,research,now=new Date()) {
 export function introductionEligible(message,knowledge,research,now=new Date(),env=process.env) {
  return introductionEvidenceEligible(message,research,now) && routineEligible({...message,kind:'followup',ai_metadata:{...message.ai_metadata,model_classification:'followup'}},knowledge,env);
 }
-export async function routeApproval(sql,message,settings,env=process.env,{followupReviewer=reviewFollowup}={}) {
+export async function routeApproval(sql,message,settings,env=process.env,{followupReviewer=reviewFollowup,promoSql}={}) {
  if(!['draft','pending_approval'].includes(message.status))return {status:'not_reviewable'};
  if(message.kind==='reply')return {status:'manual_reply_only'};
  if(!['intro','followup'].includes(message.kind))return {status:'policy_hold',reason:'invalid_message_kind'};
@@ -86,6 +86,6 @@ export async function routeApproval(sql,message,settings,env=process.env,{follow
  // immediately instead of leaving routine outreach for Brandon to approve.
  await requestApproval(sql,message.id,'daniel-worker');
  const [approval]=await sql`SELECT id FROM daniel_sales.approvals WHERE message_id=${message.id} AND decision='pending'`;
- if(approval)await decide(sql,approval.id,'approved','Grounded routine outreach passed all eligibility and independent content checks; fresh-thread dispatch and pacing remain mandatory.','daniel-policy');
+ if(approval)await decide(sql,approval.id,'approved','Grounded routine outreach passed all eligibility and independent content checks; fresh-thread dispatch and pacing remain mandatory.','daniel-policy',{env,promoSql});
  return {status:approval?'approved':'no_pending_approval'};
 }

@@ -87,7 +87,7 @@ export async function runWorker(env=process.env,options={}){
     }
     const [existing]=await sql`SELECT * FROM daniel_sales.messages WHERE idempotency_key=${'task:'+t.id}`;
     if(existing){
-     const review=await routeApproval(sql,existing,effectiveSettings,env);
+     const review=await routeApproval(sql,existing,effectiveSettings,env,{promoSql:options.promoSql});
      const prepared=['queued','sent','simulated'].includes(existing.status) || review?.status==='approved';
      await sql`UPDATE daniel_sales.tasks SET status=${prepared?'completed':'needs_review'},note=${prepared?'Draft preparation completed; delivery status is tracked separately.':'Prepared draft remains held: '+(review?.status || 'review_required')} WHERE id=${t.id}`;
      if(!prepared){summary.draftHolds=(summary.draftHolds || 0)+1;summary.health='needs_attention';}continue;
@@ -96,7 +96,7 @@ export async function runWorker(env=process.env,options={}){
      ? await generateReviewedFollowup(sql,c.id,env,{generator:options.generateDraft || generateDraft,reviewer:options.reviewFollowup})
      : await (options.generateDraft || generateDraft)(sql,c.id,'followup',env);
     const m=await saveDraft(sql,{...draft,idempotency_key:'task:'+t.id},'daniel-worker');
-    const review=await routeApproval(sql,m,effectiveSettings,env),prepared=review?.status==='approved';
+    const review=await routeApproval(sql,m,effectiveSettings,env,{promoSql:options.promoSql}),prepared=review?.status==='approved';
     await sql`UPDATE daniel_sales.tasks SET status=${prepared?'completed':'needs_review'},attempt_count=attempt_count+1,note=${prepared?'Draft preparation completed; delivery status is tracked separately.':'Prepared draft remains held: '+(review?.status || 'review_required')} WHERE id=${t.id}`;
     if(!prepared){summary.draftHolds=(summary.draftHolds || 0)+1;summary.health='needs_attention';}
    }catch(e){
@@ -114,7 +114,7 @@ export async function runWorker(env=process.env,options={}){
    try{summary.discovery=await discover(sql,env,effectiveSettings,options);}catch(e){summary.discoveryError=String(e.message).slice(0,500);summary.health='needs_attention';}
   }
   if(!options.gmailTest && effectiveSettings.auto_prospect && !effectiveSettings.cold_outreach_paused){
-   try{summary.qualifiedSupply=await replenishQualifiedIntroductions(sql,env,effectiveSettings,{now:options.now||new Date()});}
+   try{summary.qualifiedSupply=await replenishQualifiedIntroductions(sql,env,effectiveSettings,{now:options.now||new Date(),promoSql:options.promoSql});}
    catch(e){summary.qualifiedSupplyError=String(e.message).slice(0,250);summary.health='needs_attention';}
   }
   Object.assign(summary,await dispatch(sql,env,token,options));summary.report=await report(sql);

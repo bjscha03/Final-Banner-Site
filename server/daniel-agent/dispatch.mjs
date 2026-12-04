@@ -9,6 +9,7 @@ import { mode, gmailTestRecipients } from "./config.mjs";
 import { sendGmail, listGmail, getGmail, header, gmailRequest } from "./gmail.mjs";
 import { nextBusinessFollowup } from "./scheduling.mjs";
 import { audit } from "./store.mjs";
+import { prepareBusinessOffer, businessOfferBody } from './business-offer.mjs';
 export async function finish(sql, m, result, preview) {
   const status = preview ? "simulated" : "sent";
   await sql.transaction([
@@ -28,7 +29,7 @@ export async function dispatch(
   sql,
   env,
   token,
-  { send = sendGmail, getMessage = getGmail, now = new Date(), gmailTest = false, verifyIdentity = verifySender, request = gmailRequest } = {},
+  { send = sendGmail, getMessage = getGmail, now = new Date(), gmailTest = false, verifyIdentity = verifySender, request = gmailRequest, promoSql } = {},
 ) {
   const preview = mode(env) !== "live" && !gmailTest;
   if (gmailTest && !gmailTestRecipients(env).length) throw Error("Controlled Gmail testing is disabled or expired");
@@ -90,6 +91,15 @@ export async function dispatch(
     }
     const recipient = conversation.recipient;
     if (gmailTest && !gmailTestRecipients(env).includes(recipient.toLowerCase())) { held++; continue; }
+    // Reconcile already-queued messages too. Checkout storage must commit
+    // before quota is claimed or any provider call is made; failures are held.
+    try {
+      await prepareBusinessOffer(sql,item,{env,promoSql});
+    } catch {
+      await sql`UPDATE daniel_sales.messages SET error='Business offer issuance unavailable; no email sent',updated_at=now() WHERE id=${item.id} AND status='queued'`;
+      held++;
+      continue;
+    }
     // The database owns the atomic limits and pacing. This argument agrees
     // with the same capped controls; it cannot override database enforcement.
     const cap=dailyLimit(settings,item.kind);
@@ -117,8 +127,10 @@ export async function dispatch(
         blocked++;
         continue;
       }
+      const deliveryBody = businessOfferBody(m,m.ai_metadata?.outreach_offer);
+      if (deliveryBody !== m.ai_metadata?.outreach_rendered_body) throw Error('Business offer delivery metadata mismatch');
       if (preview) {
-        await sql`INSERT INTO daniel_sales.test_deliveries(message_id,recipient,subject,body,thread_key) VALUES(${m.id},${recipient},${m.subject},${m.body},${m.thread_key || "test:" + m.id}) ON CONFLICT DO NOTHING`;
+        await sql`INSERT INTO daniel_sales.test_deliveries(message_id,recipient,subject,body,thread_key) VALUES(${m.id},${recipient},${m.subject},${deliveryBody},${m.thread_key || "test:" + m.id}) ON CONFLICT DO NOTHING`;
         await finish(sql,m,{threadId:m.thread_key || "test:" + m.id},true);
         simulated++;
       } else {
@@ -127,7 +139,7 @@ export async function dispatch(
           if (!gmailTestRecipients(env).includes(recipient.toLowerCase())) throw Error("Test recipient permission expired");
           await sql`UPDATE daniel_sales.messages SET ai_metadata=ai_metadata || '{"gmail_test":true}'::jsonb WHERE id=${m.id}`;
         }
-        const html = renderSalesEmail(m.body);
+        const html = renderSalesEmail(deliveryBody);
         const result = await send(token, {
           from: "Daniel | Banners On The Fly <" + env.DANIEL_SENDER_EMAIL + ">",
           to: recipient,

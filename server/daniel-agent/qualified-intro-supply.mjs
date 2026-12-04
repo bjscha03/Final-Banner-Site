@@ -4,7 +4,7 @@ import {routeApproval} from './automation.mjs';
 
 // Rebuild only failed/held introduction drafts for currently verified qualified accounts.
 // Existing approvals, queued/sent messages, and reply threads are never touched.
-export async function replenishQualifiedIntroductions(sql,env,settings,{now=new Date(),draft,review}={}){
+export async function replenishQualifiedIntroductions(sql,env,settings,{now=new Date(),draft,review,promoSql}={}){
  if(settings.paused || settings.cold_outreach_paused || !settings.auto_prospect)return {status:'disabled'};
  const [candidate]=await sql`SELECT o.id AS opportunity_id,c.id AS contact_id,c.research
   FROM daniel_sales.opportunities o
@@ -33,7 +33,7 @@ export async function replenishQualifiedIntroductions(sql,env,settings,{now=new 
    return {status:'content_rejected'};
   }
   const message=await saveDraft(sql,{...generated,idempotency_key:'qualified-rebuild:'+candidate.contact_id},'daniel-worker');
-  const outcome=await routeApproval(sql,message,settings,env);
+  const outcome=await routeApproval(sql,message,settings,env,{promoSql});
   await audit(sql,'daniel-worker','qualified_intro_rebuilt','opportunity',candidate.opportunity_id,
    {message_id:message.id,approval_status:outcome.status,no_send_bypass:true});
   return {status:'reviewed',approvalStatus:outcome.status};

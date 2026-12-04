@@ -1,16 +1,17 @@
+import {decide,dispatch,routeApproval,runWorker} from './tests/outreach-test-dependencies.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createTestDatabase,TEST_NOW} from './tests/test-database.mjs';
-import {createProspect,saveDraft,requestApproval,decide} from './store.mjs';
-import {dispatch} from './dispatch.mjs';
+import {createProspect,saveDraft,requestApproval} from './store.mjs';
+
 import {ingest} from './mail-sync.mjs';
-import {routeApproval} from './automation.mjs';
+
 import {replyHash} from './reply-review.mjs';
 import {reviewFollowup} from './followup-review.mjs';
 import {generateReviewedFollowup} from './reviewed-followup.mjs';
 import {generateDraft} from './ai.mjs';
 import {discover} from './discovery.mjs';
-import {runWorker} from './worker.mjs';
+
 import {DRAFT_CONTRACT,contentHash,followupHash,currentFollowupReview,recoveryEligibility} from './recovery-policy.mjs';
 import {routinePolicyText} from './policy.mjs';
 const knowledge={version:'test-kb',facts:{products:['vinyl banners'],vinyl_banner_shipping:'Free Next-Day Air shipping in the U.S. for qualifying orders of $20 or more'}};
@@ -150,7 +151,7 @@ test('database recovery: a cold hold during the fresh conversation check prevent
   assert.equal(Number((await f.sql`SELECT coalesce(sum(reserved_count),0) AS n FROM daniel_sales.daily_limits`)[0].n),0);
  }finally{await f.db.close();}
 });
-test('database recovery: generator marks fresh drafts and never adds an unsolicited follow-up offer',async()=>{
+test('database recovery: generator marks fresh drafts and reserves outreach offers for queue-time issuance',async()=>{
  const f=await databaseFixture();try{
   const p=await f.prospect(),env={OPENAI_API_KEY:'unit-test-key',DANIEL_PROMO_SIGNING_SECRET:'unit-test-team-offer-key-at-least-32-characters'};
   const evidence={verified:true,company:'Fixture Event Group',website:'https://example.test',opportunity:'Event entrance banners',
@@ -160,7 +161,7 @@ test('database recovery: generator marks fresh drafts and never adds an unsolici
   const follow=await generateDraft(f.sql,p.contact_id,'followup',env,model('followup'));
   assert.equal(follow.ai_metadata.generation_contract,DRAFT_CONTRACT);assert.equal(follow.ai_metadata.team_offer,null);assert.ok(!follow.body.includes('25%'));
   const intro=await generateDraft(f.sql,p.contact_id,'intro',env,model('routine_product'));
-  assert.ok(intro.body.includes('25% off sitewide'));assert.ok(intro.ai_metadata.team_offer.code);
+  assert.ok(!intro.body.includes('25%'));assert.equal(intro.ai_metadata.team_offer,null);
   const held=await generateDraft(f.sql,p.contact_id,'intro',env,model('needs_review'));
   assert.equal(held.requires_approval,true);assert.equal(held.ai_metadata.model_requires_approval,false);assert.equal(held.ai_metadata.model_classification,'needs_review');
  }finally{await f.db.close();}

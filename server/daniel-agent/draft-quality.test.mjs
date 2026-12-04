@@ -1,7 +1,8 @@
+import {runWorker} from './tests/outreach-test-dependencies.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MAX_DRAFT_ATTEMPTS,retryDecision,draftFailure,invalidFactIds,hasCompanyLocationCount,shouldAppendTeamOffer} from './draft-quality.mjs';
-import {runWorker} from './worker.mjs';
+
 
 test('draft retries stop at three rather than loop indefinitely',()=>{
  assert.equal(MAX_DRAFT_ATTEMPTS,3);

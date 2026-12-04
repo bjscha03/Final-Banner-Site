@@ -337,6 +337,10 @@ async function completePaymentDiscount(sql, order) {
     RETURNING code, cart_id, campaign
   `;
   if (completed.length) {
+    const outreach = require('./outreach-business-promotion.cjs');
+    if (completed[0].campaign === outreach.CAMPAIGN) {
+      await outreach.recordBusinessRedemption(sql, order);
+    }
     if (completed[0].cart_id) {
       await logRecoveryDiscountConsumption(sql, order, completed[0]);
     }
