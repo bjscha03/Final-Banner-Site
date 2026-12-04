@@ -105,7 +105,7 @@ export async function routeApproval(sql,message,settings,env=process.env,{follow
 
 export async function retryBusinessOfferDrafts(sql,settings,env,options={}) {
  if(options.gmailTest || settings.paused || settings.cold_outreach_paused)return {retried:0};
- const drafts=await sql`SELECT * FROM daniel_sales.messages WHERE status='draft' AND kind IN ('intro','followup') AND ai_metadata->>'outreach_offer_retry'='true' ORDER BY updated_at,id LIMIT 10`;
+ const drafts=await sql`SELECT * FROM daniel_sales.messages WHERE status='draft' AND ((kind='intro' AND ${settings.auto_prospect===true}) OR (kind='followup' AND ${settings.auto_followup===true})) AND ai_metadata->>'outreach_offer_retry'='true' ORDER BY updated_at,id LIMIT 10`;
  for(const message of drafts) {
   try {
    const outcome=await routeApproval(sql,message,settings,env,options);

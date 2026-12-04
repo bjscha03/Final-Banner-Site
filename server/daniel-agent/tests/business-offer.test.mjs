@@ -181,6 +181,18 @@ test('controlled Gmail acceptance cannot select or prepare production retry draf
   assert.equal((await sql`SELECT count(*)::int AS n FROM outreach_business_codes`)[0].n,0);
 });
 
+test('temporarily disabling an outreach kind preserves its retry until re-enabled',async()=>{
+  const {message,settings}=await retryDraft();
+  assert.deepEqual(await retryBusinessOfferDrafts(sql,{...settings,auto_prospect:false},{},{promoSql:sql}),{retried:0});
+  assert.equal((await sql`SELECT ai_metadata FROM daniel_sales.messages WHERE id=${message.id}`)[0].ai_metadata.outreach_offer_retry,true);
+  await retryBusinessOfferDrafts(sql,settings,{}, {promoSql:sql});
+  assert.equal((await sql`SELECT status FROM daniel_sales.messages WHERE id=${message.id}`)[0].status,'queued');
+  const {m:followup}=await draft('followup');
+  await sql`UPDATE daniel_sales.messages SET ai_metadata='{"outreach_offer_retry":true}'::jsonb WHERE id=${followup.id}`;
+  assert.deepEqual(await retryBusinessOfferDrafts(sql,{...settings,auto_followup:false},{},{promoSql:sql}),{retried:0});
+  assert.equal((await sql`SELECT ai_metadata FROM daniel_sales.messages WHERE id=${followup.id}`)[0].ai_metadata.outreach_offer_retry,true);
+});
+
 test('one retry exception does not stop other drafts and repeated non-offer errors are bounded',async()=>{
   const a=await retryDraft(),b=await retryDraft();
   await sql`UPDATE daniel_sales.messages SET updated_at='2026-01-01' WHERE id=${a.message.id}`;
