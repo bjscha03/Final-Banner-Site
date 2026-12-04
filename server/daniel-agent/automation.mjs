@@ -8,6 +8,7 @@ import { reviewFollowup } from './followup-review.mjs';
 import { followupQualityIssues } from './followup-quality.mjs';
 import { DRAFT_CONTRACT,currentFollowupReview,followupHash,recoveryEligibility } from './recovery-policy.mjs';
 import { automationEnabled } from './outreach-controls.mjs';
+import {prepareBusinessOffer} from './business-offer.mjs';
 
 export function businessException(message,knowledge,env=process.env) {
  const meta=message.ai_metadata || {};
@@ -84,8 +85,27 @@ export async function routeApproval(sql,message,settings,env=process.env,{follow
  if(!eligible)return {status:'policy_hold',reason:'routine_eligibility_failed'};
  // Durable decision record is created only after checks; policy approves it
  // immediately instead of leaving routine outreach for Brandon to approve.
- await requestApproval(sql,message.id,'daniel-worker');
- const [approval]=await sql`SELECT id FROM daniel_sales.approvals WHERE message_id=${message.id} AND decision='pending'`;
- if(approval)await decide(sql,approval.id,'approved','Grounded routine outreach passed all eligibility and independent content checks; fresh-thread dispatch and pacing remain mandatory.','daniel-policy',{env,promoSql});
- return {status:approval?'approved':'no_pending_approval'};
+ try {
+  await prepareBusinessOffer(sql,message,{env,promoSql});
+  await requestApproval(sql,message.id,'daniel-worker');
+  const [approval]=await sql`SELECT id FROM daniel_sales.approvals WHERE message_id=${message.id} AND decision='pending'`;
+  if(approval)await decide(sql,approval.id,'approved','Grounded routine outreach passed all eligibility and independent content checks; fresh-thread dispatch and pacing remain mandatory.','daniel-policy',{env,promoSql});
+  return {status:approval?'approved':'no_pending_approval'};
+ } catch(error) {
+  if(!['BUSINESS_OFFER_RETRYABLE','BUSINESS_OFFER_UNAVAILABLE'].includes(error.code))throw error;
+  // A storefront outage is not a manual business exception or a reason to
+  // discover another prospect. Retain this exact reviewed draft for retry.
+  await sql.transaction([
+   sql`UPDATE daniel_sales.approvals SET decision='superseded',decided_at=now(),decided_by='daniel-policy' WHERE message_id=${message.id} AND decision='pending'`,
+   sql`UPDATE daniel_sales.messages SET status='draft',approved_at=NULL,approved_by=NULL,error='Business offer unavailable; no email sent',ai_metadata=ai_metadata || ${JSON.stringify({outreach_offer_retry:error.code==='BUSINESS_OFFER_RETRYABLE'})}::jsonb WHERE id=${message.id} AND status IN ('draft','pending_approval')`
+  ]);
+  return {status:'business_offer_hold',retryable:error.code==='BUSINESS_OFFER_RETRYABLE'};
+ }
+}
+
+export async function retryBusinessOfferDrafts(sql,settings,env,options={}) {
+ if(settings.paused || settings.cold_outreach_paused)return {retried:0};
+ const drafts=await sql`SELECT * FROM daniel_sales.messages WHERE status='draft' AND kind IN ('intro','followup') AND ai_metadata->>'outreach_offer_retry'='true' ORDER BY updated_at,id LIMIT 10`;
+ for(const message of drafts)await routeApproval(sql,message,settings,env,options);
+ return {retried:drafts.length};
 }

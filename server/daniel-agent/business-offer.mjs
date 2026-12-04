@@ -24,14 +24,19 @@ export async function prepareBusinessOffer(sql, message, {env=environment(),prom
   if(!['intro','followup'].includes(message.kind)) return message;
   const [contact]=await sql`SELECT c.id,c.account_id,a.name AS company FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${message.contact_id}`;
   if(!contact) throw Error('Business offer contact is missing');
-  const offer=await promotion.issueBusinessCode(promoSql || promotionDatabase(env),{
-    accountId:contact.account_id,contactId:contact.id,businessName:contact.company,
-  });
+  let offer;
+  try {
+    offer=await promotion.issueBusinessCode(promoSql || promotionDatabase(env),{
+      accountId:contact.account_id,contactId:contact.id,businessName:contact.company,
+    });
+  } catch(error) {
+    throw Object.assign(Error('Business offer issuance unavailable'),{code:error.code==='BUSINESS_OFFER_UNAVAILABLE'?error.code:'BUSINESS_OFFER_RETRYABLE'});
+  }
   const body=businessOfferBody(message,offer);
-  const metadata={outreach_offer:offer,outreach_rendered_body:body};
+  const metadata={outreach_offer:offer,outreach_rendered_body:body,outreach_offer_retry:false};
   // Persist only separate delivery metadata: independent content-review hashes
   // continue to cover the unmodified draft. Failure here prevents queuing/sending.
-  const [saved]=await sql`UPDATE daniel_sales.messages SET ai_metadata=ai_metadata || ${JSON.stringify(metadata)}::jsonb,updated_at=now() WHERE id=${message.id} AND status IN ('draft','pending_approval','queued') RETURNING *`;
+  const [saved]=await sql`UPDATE daniel_sales.messages SET ai_metadata=ai_metadata || ${JSON.stringify(metadata)}::jsonb,error=NULL,updated_at=now() WHERE id=${message.id} AND status IN ('draft','pending_approval','queued') RETURNING *`;
   if(!saved) throw Error('Message changed before business offer was attached');
   return saved;
 }

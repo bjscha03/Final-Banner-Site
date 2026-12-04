@@ -7,6 +7,8 @@ import {dispatch} from '../dispatch.mjs';
 import {prepareBusinessOffer,businessOfferBody} from '../business-offer.mjs';
 import {renderSalesEmail} from '../email-design.mjs';
 import {handler} from '../api.mjs';
+import {routeApproval,retryBusinessOfferDrafts} from '../automation.mjs';
+import {contentHash} from '../recovery-policy.mjs';
 import promotion from '../../../netlify/functions/_shared/outreach-business-promotion.cjs';
 import validation from '../../../netlify/functions/_shared/discount-validation.cjs';
 import payments from '../../../netlify/functions/_shared/payment-discount-reservation.cjs';
@@ -121,4 +123,41 @@ test('editing a prepared draft clears its stale delivery preview without losing 
   assert.equal(saved.ai_metadata.outreach_rendered_body,undefined);
   assert.equal(saved.ai_metadata.outreach_offer.code,prepared.ai_metadata.outreach_offer.code);
   assert.equal(saved.body,'Updated reviewed copy.');
+});
+
+test('revocation blocks payment reservation but cannot strand an already captured reserved order',async()=>{
+  const offer=await issue('Revocation Test');
+  const [order]=await sql`INSERT INTO orders(id,email,discount_code,applied_discount_type,applied_discount_cents) VALUES(${randomUUID()},'fixture@example.test',${offer.code},'promo',2250) RETURNING *`;
+  await sql`UPDATE outreach_business_codes SET status='revoked' WHERE code=${offer.code}`;
+  assert.equal((await payments.claimPaymentDiscount(sql,order)).ok,false);
+  assert.equal((await sql`SELECT used FROM discount_codes WHERE code=${offer.code}`)[0].used,false);
+  await sql`UPDATE outreach_business_codes SET status='issued' WHERE code=${offer.code}`;
+  assert.equal((await payments.claimPaymentDiscount(sql,order)).ok,true);
+  await sql`UPDATE outreach_business_codes SET status='revoked' WHERE code=${offer.code}`;
+  await sql`UPDATE orders SET status='paid' WHERE id=${order.id}`;
+  assert.equal((await payments.completePaymentDiscount(sql,order)).ok,true);
+  assert.equal((await payments.completePaymentDiscount(sql,order)).ok,true);
+  const [saved]=await sql`SELECT * FROM outreach_business_codes WHERE code=${offer.code}`;
+  assert.equal(saved.redeemed_order_id,order.id);assert.equal(saved.status,'revoked');
+  assert.equal((await validation.validateDiscountForCheckout({sql,code:offer.code})).valid,false);
+});
+
+test('routine issuance outage retries the same reviewed draft without pending approvals or duplicate prospects',async()=>{
+  const {p,m}=await draft();
+  const [kb]=await sql`SELECT * FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1`;
+  const meta={requires_approval:false,knowledge_version:kb.version,fact_ids:[Object.keys(kb.facts)[0]],research_review:{approved:true,response_id:'qa-review',content_hash:contentHash(m)}};
+  await sql`UPDATE daniel_sales.contacts SET research=${JSON.stringify({verified:true,recurring_buyer:true,verified_at:TEST_NOW,reviewer:{response_id:'qa-research'}})}::jsonb WHERE id=${p.contact_id}`;
+  const [message]=await sql`UPDATE daniel_sales.messages SET ai_metadata=${JSON.stringify(meta)}::jsonb WHERE id=${m.id} RETURNING *`;
+  const [settings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+  let calls=0;
+  const flaky=(strings,...values)=>{if(++calls===2)throw Error('Storefront outage after first preparation');return sql(strings,...values);};
+  assert.deepEqual(await routeApproval(sql,message,settings,{}, {promoSql:flaky}),{status:'business_offer_hold',retryable:true});
+  assert.equal((await sql`SELECT count(*)::int AS n FROM daniel_sales.approvals WHERE decision='pending'`)[0].n,0);
+  assert.equal((await sql`SELECT status FROM daniel_sales.messages WHERE id=${m.id}`)[0].status,'draft');
+  await retryBusinessOfferDrafts(sql,settings,{}, {promoSql:sql});
+  const [queued]=await sql`SELECT * FROM daniel_sales.messages WHERE id=${m.id}`;
+  assert.equal(queued.status,'queued');assert.equal(queued.ai_metadata.outreach_offer_retry,false);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM daniel_sales.accounts`)[0].n,1);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM daniel_sales.messages`)[0].n,1);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM outreach_business_codes`)[0].n,1);
 });

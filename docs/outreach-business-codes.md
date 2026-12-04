@@ -12,6 +12,8 @@ The exact appended line is `Your code: MOMMASBBQ25 — 25% off your first banner
 
 Stripe and PayPal's shared payment-completion path records redemption idempotently. Payment reservations continue to use the existing single-use coupon lock and checkout-key retry rules. Orders keep `discount_code`, now explicitly returned by the order API and displayed in admin.
 
+Outreach reservation locks the issuance row and requires `issued` status. Revocation blocks new reservations; if a payment already captured against an owned reservation, reconciliation still records its order while retaining revoked status. A transient issuance outage retains the exact reviewed draft for worker retry, without opening a manual approval or causing discovery to repeat the prospect. Redeemed/revoked offers remain held rather than receiving a replacement code.
+
 Validation:
 
 - `node --test server/daniel-agent/tests/business-offer.test.mjs`
