@@ -150,7 +150,8 @@ for (const path of ['/google-ads-banner','/design','/blog/how-to-repair-vinyl-ba
   test(`reported route renders: ${path}`, async ({page}) => {
     const {errors} = await setup(page);
     await page.goto(path);
-    await expect(page.locator('main h1').first()).toBeVisible();
+    if (path.startsWith('/blog/')) await expect(page.locator('main h1').first()).toBeVisible();
+    else await expect(page.getByLabel(/^Upload (?:your )?artwork$/i).first()).toBeVisible();
     await expect(page.getByRole('button',{name:'Reload page',exact:true})).toHaveCount(0);
     if (path.startsWith('/blog/')) await expect(page.locator('article h2').first()).toBeVisible();
     expect(errors).toEqual([]);
