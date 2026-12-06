@@ -98,7 +98,8 @@ test('Stripe UI uses deferred Elements with isolated native wallets and one card
   assert.ok(packageJson.dependencies?.['@stripe/react-stripe-js']);
   assert.ok(packageJson.dependencies?.stripe);
   assert.match(stripeCheckout, /@stripe\/react-stripe-js/);
-  assert.match(stripeCheckout, /loadStripe/);
+  assert.match(stripeCheckout, /getStripeLoad/);
+  assert.match(read('src/components/checkout/stripeLoader.ts'), /@stripe\/stripe-js\/pure/);
   assert.match(stripeCheckout, /IsolatedExpressWallet/);
   assert.match(isolatedWallet, /ExpressCheckoutElement/);
   assert.match(stripeCheckout, /PaymentElement/);

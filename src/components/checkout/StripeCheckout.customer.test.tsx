@@ -9,6 +9,7 @@ import { trackCheckoutDiagnostic } from '@/lib/checkoutDiagnostics';
 
 const mocks = vi.hoisted(() => ({
   stripe: { createConfirmationToken: vi.fn() },
+  loadStripe: vi.fn(),
   elementsOptions: vi.fn(),
   paymentOptions: vi.fn(),
   paymentCallbacks: null as any,
@@ -29,7 +30,7 @@ vi.mock('@stripe/react-stripe-js', () => ({
   useStripe: () => mocks.stripe,
   useElements: () => mocks.elements,
 }));
-vi.mock('@stripe/stripe-js', () => ({ loadStripe: () => Promise.resolve(null) }));
+vi.mock('@stripe/stripe-js/pure', () => ({ loadStripe: (...args: any[]) => mocks.loadStripe(...args) }));
 vi.mock('@paypal/react-paypal-js', () => ({
   PayPalScriptProvider: mocks.paypalProvider, PayPalButtons: () => null,
   PayPalCardFieldsForm: () => null, PayPalCardFieldsProvider: () => null,
@@ -62,6 +63,7 @@ const enter = async (id: string, value: string) => {
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.cardAutoReady = true;
+  mocks.loadStripe.mockReset().mockResolvedValue(mocks.stripe);
   mocks.elements.submit.mockReset();
   mocks.stripe.createConfirmationToken.mockReset();
   sessionStorage.clear(); localStorage.clear();
@@ -99,25 +101,58 @@ describe('card field readiness and submission', () => {
   it('keeps failed card fields disabled and recovers when Stripe reports ready', async () => {
     await act(async () => mocks.paymentCallbacks.onLoadError());
     expect(payButton().disabled).toBe(true);
-    expect(host.textContent).toContain('Card payment fields could not load');
+    expect(host.textContent).toContain('We could not connect to the secure payment form');
     await act(async () => mocks.paymentCallbacks.onReady());
     expect(payButton().disabled).toBe(false);
-    expect(host.textContent).not.toContain('Card payment fields could not load');
+    expect(host.textContent).not.toContain('We could not connect to the secure payment form');
   });
 
   it('reports an iframe that never becomes ready even when the Stripe SDK has loaded', async () => {
     vi.useFakeTimers();
     await renderSlowCard();
-    await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(payButton().disabled).toBe(true);
-    expect(host.textContent).toContain('Card payment fields could not load');
-    expect(trackCheckoutDiagnostic).toHaveBeenCalledWith('payment_fields_load_failed', expect.objectContaining({ stage: 'card_ready_timeout' }));
+    expect(host.textContent).toContain('We could not connect to the secure payment form');
+    expect(trackCheckoutDiagnostic).toHaveBeenCalledWith('payment_fields_load_failed', expect.objectContaining({ stage: 'card_ready_timeout' }), { attempt: 0, recoveryAttempted: false });
+  });
+
+  it('allows slow mobile fields to finish after the old eight-second deadline', async () => {
+    vi.useFakeTimers();
+    await renderSlowCard();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(host.textContent).not.toContain('We could not connect');
+    await act(async () => mocks.paymentCallbacks.onReady());
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(payButton().disabled).toBe(false);
+    expect(trackCheckoutDiagnostic).not.toHaveBeenCalledWith('payment_fields_load_failed', expect.anything(), expect.anything());
+  });
+
+  it('automatically remounts failed fields once, then waits for a manual retry and preserves contact details', async () => {
+    vi.useFakeTimers();
+    await renderSlowCard();
+    const first = mocks.paymentCallbacks;
+    await act(async () => first.onLoadError());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    const second = mocks.paymentCallbacks;
+    expect(second).not.toBe(first);
+    await act(async () => second.onLoadError());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(trackCheckoutDiagnostic).toHaveBeenCalledWith('payment_fields_retry', { provider: 'stripe', method: 'card', stage: 'automatic' });
+    expect(vi.mocked(trackCheckoutDiagnostic).mock.calls.filter(call => call[0] === 'payment_fields_retry')).toHaveLength(1);
+    const retry = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Retry payment form')!;
+    await act(async () => retry.click());
+    expect(mocks.paymentCallbacks).not.toBe(second);
+    expect(host.querySelector<HTMLInputElement>('#stripe-email')?.value).toBe('checkout-test@example.com');
+    expect(host.querySelector<HTMLInputElement>('#stripe-street')?.value).toBe('123 Preview Street');
+    await act(async () => mocks.paymentCallbacks.onReady());
+    expect(payButton().disabled).toBe(false);
+    expect(mocks.elements.submit).not.toHaveBeenCalled();
   });
 
   it('does not reload payment fields while checkout is externally locked', async () => {
     await act(async () => mocks.paymentCallbacks.onLoadError());
     await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={3392} disabled onSuccess={vi.fn()} onError={vi.fn()} />));
-    const reload = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('Reload secure card fields'))!;
+    const reload = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('Retry payment form'))!;
     expect(reload.disabled).toBe(true);
   });
 
@@ -144,7 +179,7 @@ describe('card field readiness and submission', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
     expect(host.textContent).toContain('secure payment form did not respond');
     expect(payButton().disabled).toBe(true);
-    const reload = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('Reload secure card fields'))!;
+    const reload = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('Retry payment form'))!;
     await act(async () => reload.click());
     expect(payButton().disabled).toBe(true);
     expect(host.querySelector<HTMLInputElement>('#stripe-email')?.value).toBe('checkout-test@example.com');

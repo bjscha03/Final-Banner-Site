@@ -1,0 +1,78 @@
+name: Checkout loading and Safari compatibility
+on:
+  pull_request:
+    paths:
+      - 'src/components/checkout/**'
+      - 'src/lib/blog/**'
+      - 'src/lib/checkoutDiagnostics*'
+      - 'src/lib/siteIssueReporter*'
+      - 'package*.json'
+      - 'tests/browser/checkout-loading*'
+      - 'playwright.loading.config.ts'
+      - '.github/workflows/checkout-loading-recovery.yml'
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'Optional preview/production URL; blank tests the local production build'
+        required: false
+        default: ''
+      live_stripe:
+        description: 'Run only the live Stripe hosted-fields check (no payment)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  loading-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - name: Restore declared optional native metadata in the QA checkout
+        # Existing lock metadata marks foreign-platform Rollup/fsevents
+        # packages as required. Only restore packages that their parents
+        # explicitly declare optional. Versions/integrity hashes stay fixed;
+        # this disposable checkout does not change the production lockfile.
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const packages = Object.entries(lock.packages || {});
+          const optionalNames = new Set(packages.flatMap(([, pkg]) => Object.keys(pkg.optionalDependencies || {})));
+          let repaired = 0;
+          for (const [path, pkg] of packages) {
+            const name = path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length);
+            if ((pkg.os || pkg.cpu) && optionalNames.has(name) && pkg.optional !== true) {
+              pkg.optional = true;
+              repaired++;
+            }
+          }
+          fs.writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n');
+          console.log(`Restored optional metadata on ${repaired} declared optional native packages.`);
+          NODE
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Compiled checkout and reported routes in Chromium and mobile WebKit
+        env:
+          LOADING_QA_BASE_URL: ${{ inputs.base_url }}
+          LIVE_STRIPE: ${{ inputs.live_stripe && '1' || '0' }}
+        run: |
+          if [ "$LIVE_STRIPE" = "1" ]; then
+            npx playwright test --config=playwright.loading.config.ts --grep 'live Stripe hosted fields'
+          else
+            npx playwright test --config=playwright.loading.config.ts
+          fi
+      - name: Verify existing one-reload chunk recovery without changing it
+        if: ${{ !inputs.base_url }}
+        run: npx playwright test --config=playwright.issues.config.ts --grep 'module failure'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checkout-loading-browser-results
+          path: test-results/
+          retention-days: 7
