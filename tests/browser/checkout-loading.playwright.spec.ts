@@ -112,6 +112,30 @@ test('failed payment iframes retry once then offer manual recovery without submi
   expect(errors).toEqual([]); expect(writes).toEqual([]);
 });
 
+test('a stalled SDK offers a manual page retry after 30 seconds and retains the draft', async ({page}) => {
+  const {writes, errors} = await setup(page);
+  let requests = 0;
+  let release!: () => void;
+  const stalled = new Promise<void>(resolve => { release = resolve; });
+  await page.route('https://js.stripe.com/**', async route => {
+    if (++requests === 1) {
+      await stalled;
+      await route.abort().catch(() => {}); // old document has already gone
+    } else await route.fulfill({contentType:'text/javascript',body:sdk()});
+  });
+  try {
+    await page.goto('/checkout', {waitUntil:'domcontentloaded'});
+    await page.locator('#stripe-email').fill('stalled-qa@example.test');
+    const retry = page.getByRole('button',{name:'Retry payment form',exact:true});
+    await expect(retry).toBeVisible({timeout:40_000});
+    expect(requests).toBe(1);
+    await retry.click();
+    await expect(page.locator('.checkout-pay-button')).toHaveText(/^Pay \$/);
+    await expect(page.locator('#stripe-email')).toHaveValue('stalled-qa@example.test');
+    expect(requests).toBe(2); expect(errors).toEqual([]); expect(writes).toEqual([]);
+  } finally { release(); }
+});
+
 test('live Stripe hosted fields load without a payment', async ({page}) => {
   test.skip(process.env.LIVE_STRIPE !== '1', 'Run explicitly against production after deployment');
   const {writes, errors} = await setup(page);
