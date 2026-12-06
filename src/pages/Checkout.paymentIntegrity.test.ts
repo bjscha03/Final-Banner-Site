@@ -30,6 +30,7 @@ describe('provider-neutral checkout integrity', () => {
     expect(checkout).toContain('if (!checkoutLocked) setPaymentProvider');
     expect(checkout).toContain('providerLocked={checkoutLocked}');
     expect(checkout).toContain('disabled={firstOrderOffer.checking || paymentSubmissionBlocked || checkoutLocked}');
+    expect(checkout).toContain('recoveryDisabled={paymentSubmissionBlocked || checkoutLocked}');
   });
 
   it('defers signed cart recovery until Stripe or PayPal reconciliation releases the marker', () => {

@@ -75,6 +75,9 @@ interface StripeCheckoutProps {
   onSuccess: (orderId: string, orderData?: any) => void;
   onError: (error: any) => void;
   disabled?: boolean;
+  /** Loading fields is safe while eligibility is pending; actual cart/payment
+   * locks still prevent remounting. Defaults to disabled for other callers. */
+  recoveryDisabled?: boolean;
   resumeCheckout?: ActiveCheckoutMarker | null;
   onPaymentStateChange?: (state: CheckoutPaymentStateEvent) => void;
   onCanonicalQuote?: (quote: CanonicalCartQuote, serverTotalCents: number) => boolean;
@@ -294,6 +297,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
   restartCardFields: () => void;
   autoRecoverFields: () => void;
   sdkFailed: boolean;
+  sdkFailureCode?: string;
   recoveryAttempt: number;
   onDiscountNotice: (message: string) => void;
 }> = ({
@@ -301,6 +305,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
   onSuccess,
   onError,
   disabled = false,
+  recoveryDisabled = disabled,
   resumeCheckout,
   onPaymentStateChange,
   onCanonicalQuote,
@@ -308,6 +313,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
   restartCardFields,
   autoRecoverFields,
   sdkFailed,
+  sdkFailureCode,
   recoveryAttempt,
   onDiscountNotice,
   orderIntro,
@@ -448,13 +454,16 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
     const fail = () => {
       trackCheckoutDiagnostic('payment_fields_load_failed', {
         provider: 'stripe', method: 'card', stage: sdkFailed ? 'sdk_load_error' : stripe && elements ? 'card_ready_timeout' : 'sdk_timeout',
-      }, { attempt: recoveryAttempt, recoveryAttempted: recoveryAttempt > 0 });
+        ...(sdkFailed && sdkFailureCode ? { code: sdkFailureCode } : {}),
+      }, { attempt: recoveryAttempt, recoveryAttempted: recoveryAttempt > 0,
+        // This report is sent before automatic recovery. It is not its outcome.
+        recovery: recoveryAttempt > 0 ? 'retry_failed' : 'initial_failure' });
       setCheckoutError(CARD_FIELDS_LOAD_ERROR);
     };
     if (sdkFailed) { fail(); return; }
     const timeout = window.setTimeout(fail, PAYMENT_FIELDS_TIMEOUT_MS);
     return () => window.clearTimeout(timeout);
-  }, [cardNeedsReload, cardReady, elements, stripe, verificationMessage, sdkFailed, recoveryAttempt]);
+  }, [cardNeedsReload, cardReady, elements, stripe, verificationMessage, sdkFailed, sdkFailureCode, recoveryAttempt]);
 
   const persistRecovery = useCallback((updates: Partial<StoredStripeCheckout>) => {
     const next: StoredStripeCheckout = {
@@ -1283,12 +1292,12 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
   // Retry an explicit SDK/iframe failure once. Never tear down a payment that
   // is submitting, awaiting authentication, or being reconciled.
   useEffect(() => {
-    if (checkoutError !== CARD_FIELDS_LOAD_ERROR || cardNeedsReload || disabled || busy) return;
+    if (checkoutError !== CARD_FIELDS_LOAD_ERROR || cardNeedsReload || recoveryDisabled || busy) return;
     const timer = window.setTimeout(() => {
       if (!paymentFlightRef.current && !cardSubmissionRef.current && !walletSubmissionRef.current) autoRecoverFields();
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [checkoutError, cardNeedsReload, disabled, busy, autoRecoverFields]);
+  }, [checkoutError, cardNeedsReload, recoveryDisabled, busy, autoRecoverFields]);
   const expressCheckoutVisible = walletsAvailable && !verificationMessage;
   const walletPhoneIsInvalid = walletPhoneRequired && !isValidCheckoutPhone(customer.phone);
   const focusWalletPhone = () => {
@@ -1512,9 +1521,9 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
         </div>
       ) : null}
       {(cardNeedsReload || checkoutError === CARD_FIELDS_LOAD_ERROR) && <Button
-        type="button" variant="outline" disabled={disabled || busy}
+        type="button" variant="outline" disabled={recoveryDisabled || busy}
         onClick={() => {
-          if (!disabled && !busy && !paymentFlightRef.current && !cardSubmissionRef.current && !walletSubmissionRef.current) restartCardFields();
+          if (!recoveryDisabled && !busy && !paymentFlightRef.current && !cardSubmissionRef.current && !walletSubmissionRef.current) restartCardFields();
         }}
       ><RefreshCw className="mr-2 h-4 w-4" />Retry payment form</Button>}
 
@@ -1654,7 +1663,10 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
               }}
               onLoadError={() => {
                 setCardReady(false);
-                trackCheckoutDiagnostic('payment_fields_load_failed', { provider: 'stripe', method: 'card', stage: 'card_load_error' }, { attempt: recoveryAttempt, recoveryAttempted: recoveryAttempt > 0 });
+                trackCheckoutDiagnostic('payment_fields_load_failed', { provider: 'stripe', method: 'card', stage: 'card_load_error' }, {
+                  attempt: recoveryAttempt, recoveryAttempted: recoveryAttempt > 0,
+                  recovery: recoveryAttempt > 0 ? 'retry_failed' : 'initial_failure',
+                });
                 setCheckoutError(CARD_FIELDS_LOAD_ERROR);
               }}
             />
@@ -1716,7 +1728,7 @@ const StripeCheckout: React.FC<StripeCheckoutProps> = ({ publishableKey, total, 
     return () => { current = false; };
   }, [stripeLoad]);
   const restartCardFields = useCallback((automatic = false) => {
-    if (props.disabled) return;
+    if (props.recoveryDisabled ?? props.disabled) return;
     if (automatic) {
       if (automaticRecoveryUsed.current || stripeLoad.status === 'loading') return;
       automaticRecoveryUsed.current = true;
@@ -1729,7 +1741,7 @@ const StripeCheckout: React.FC<StripeCheckoutProps> = ({ publishableKey, total, 
       return;
     }
     setCardFieldsVersion(version => version + 1);
-  }, [props.disabled, stripeLoad]);
+  }, [props.disabled, props.recoveryDisabled, stripeLoad]);
   const autoRecoverFields = useCallback(() => restartCardFields(true), [restartCardFields]);
   const options = useMemo<StripeElementsOptions>(() => ({
     mode: 'payment',
@@ -1764,7 +1776,7 @@ const StripeCheckout: React.FC<StripeCheckoutProps> = ({ publishableKey, total, 
     <Elements key={`${signature}:${cardFieldsVersion}`} stripe={stripeLoad.promise} options={options}>
       <StripeCheckoutForm {...props} total={total} signature={signature} onDiscountNotice={onDiscountNotice}
         restartCardFields={() => restartCardFields()} autoRecoverFields={autoRecoverFields}
-        sdkFailed={stripeLoad.status === 'failed'} recoveryAttempt={cardFieldsVersion} />
+        sdkFailed={stripeLoad.status === 'failed'} sdkFailureCode={stripeLoad.failureCode} recoveryAttempt={cardFieldsVersion} />
     </Elements>
     </>
   );
