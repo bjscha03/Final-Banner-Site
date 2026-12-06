@@ -83,7 +83,7 @@ export function reportSiteIssue(kind: SiteIssueKind, details: Record<string, unk
     const safeDetails = issueDetails({ ...details,
       breadcrumbs: breadcrumbs.join('\n'),
       viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
-      recoveryAttempted: recoveryDocument || recoveryPending,
+      recoveryAttempted: details.recoveryAttempted === true || recoveryDocument || recoveryPending,
       ...(recoveryPending ? { recovery: 'reload_requested' } : {}),
       assetHost: new URL(import.meta.env.BASE_URL || '/', window.location.origin).hostname,
       clientBuild: import.meta.env.VITE_COMMIT_REF || 'unknown',

@@ -24,7 +24,7 @@ vi.mock('@stripe/react-stripe-js', () => ({
   },
   useStripe: () => mocks.stripe, useElements: () => mocks.elements,
 }));
-vi.mock('@stripe/stripe-js', () => ({ loadStripe: () => Promise.resolve(null) }));
+vi.mock('@stripe/stripe-js/pure', () => ({ loadStripe: () => Promise.resolve(mocks.stripe) }));
 vi.mock('./IsolatedExpressWallet', () => ({ default: (props: any) => {
   mocks.onConfirm = props.onConfirm;
   return <div>Native wallet</div>;
@@ -203,7 +203,7 @@ it.each(['service failure', 'timeout'])('keeps a NEW20 preflight %s retryable an
   await act(async () => root.render(<Harness />));
   const failed = vi.fn(); let confirm!: Promise<void>;
   await act(async () => { confirm = mocks.onConfirm!(walletEvent(failed, 'outage@example.com'), mocks.elements); });
-  await act(async () => { if (failure === 'timeout') await vi.advanceTimersByTimeAsync(8000); await confirm; });
+  await act(async () => { if (failure === 'timeout') await vi.advanceTimersByTimeAsync(30_000); await confirm; });
   await act(async () => { await vi.advanceTimersByTimeAsync(350); });
   expect(failed).toHaveBeenCalledOnce();
   expect(host.querySelector('[data-offer-status]')?.getAttribute('data-offer-status')).toBe('unavailable');
