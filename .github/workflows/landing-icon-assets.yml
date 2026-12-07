@@ -1,0 +1,78 @@
+name: Landing page icon asset resilience
+on:
+  pull_request:
+    paths:
+      - 'vite.config.ts'
+      - 'src/components/design/RealOrdersStrip*'
+      - 'tests/browser/landing-icon-assets*'
+      - 'scripts/asset-browser-server.mjs'
+      - 'playwright.assets.config.ts'
+      - '.github/workflows/landing-icon-assets.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  icon-asset-resilience:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - name: Restore declared optional native metadata in the QA checkout
+        # Existing lock metadata marks foreign-platform Rollup/fsevents
+        # packages as required. Only restore packages that their parents
+        # explicitly declare optional. Versions/integrity hashes stay fixed;
+        # this disposable checkout does not change the production lockfile.
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const packages = Object.entries(lock.packages || {});
+          const optionalNames = new Set(packages.flatMap(([, pkg]) => Object.keys(pkg.optionalDependencies || {})));
+          let repaired = 0;
+          for (const [path, pkg] of packages) {
+            const name = path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length);
+            if ((pkg.os || pkg.cpu) && optionalNames.has(name) && pkg.optional !== true) {
+              pkg.optional = true;
+              repaired++;
+            }
+          }
+          fs.writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n');
+          console.log(`Restored optional metadata on ${repaired} declared optional native packages.`);
+          NODE
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Build unchanged main as the failure control
+        id: baseline
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: |
+          git worktree add --detach ../asset-baseline "$BASE_SHA"
+          ln -s "$PWD/node_modules" ../asset-baseline/node_modules
+          cd ../asset-baseline
+          npx vite build
+          node --input-type=module -e "import fs from 'node:fs'; console.log('has_legacy_spinner=' + fs.readdirSync('dist/assets').some(name => /^loader-circle-.*\\.js$/.test(name)));" >> "$GITHUB_OUTPUT"
+      - name: Reproduce main's spinner import failure in Chromium and mobile WebKit
+        # Once main contains this fix, the legacy failure no longer exists.
+        if: steps.baseline.outputs.has_legacy_spinner == 'true'
+        env:
+          ASSET_QA_DIST: ../asset-baseline/dist
+          ASSET_QA_BASELINE: '1'
+        run: npx playwright test --config=playwright.assets.config.ts
+      - name: Build the fix and run release regressions
+        run: npm run build
+      - name: Verify builder and delivery strip survive the same unavailable spinner URL
+        run: npx playwright test --config=playwright.assets.config.ts
+      - name: Preserve existing recovery for other unavailable route modules
+        run: npx playwright test --config=playwright.issues.config.ts --grep 'module failure'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: landing-icon-asset-results
+          path: test-results/
+          retention-days: 7
