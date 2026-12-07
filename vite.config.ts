@@ -95,7 +95,10 @@ export default defineConfig(({ mode }) => ({
         chunkFileNames: `assets/[name]-[hash].js`,
         assetFileNames: `assets/[name]-[hash].[ext]`,
         manualChunks: {
-          'react-core': ['react', 'react-dom'],
+          // Keep icons in an already-required startup chunk. Per-icon shared
+          // chunks (including a 312-byte loader-circle) made a transient icon
+          // fetch failure reject the entire lazy landing-page import.
+          'react-core': ['react', 'react-dom', 'lucide-react'],
           'react-router': ['react-router-dom'],
           'radix-ui': [
             '@radix-ui/react-dialog',
