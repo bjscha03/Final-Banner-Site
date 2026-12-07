@@ -66,12 +66,15 @@ async function returnToTab(page: Page) {
   // Deliver the same hidden -> visible + focus lifecycle deterministically.
   await page.evaluate(async () => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
-    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
-    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     window.dispatchEvent(new Event('focus'));
     await new Promise(resolve => setTimeout(resolve, 100));
     delete (document as unknown as { hidden?: boolean }).hidden;
+    delete (document as unknown as { visibilityState?: string }).visibilityState;
   });
 }
 
