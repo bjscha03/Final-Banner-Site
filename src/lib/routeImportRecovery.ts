@@ -1,0 +1,64 @@
+import { handleChunkFailureLocally, isChunkLoadFailure, refreshFailedChunkAssets } from './chunkRecovery';
+
+export const ROUTE_IMPORT_ATTEMPTS = 3;
+export const ROUTE_IMPORT_TIMEOUT_MS = 20_000;
+
+export class RouteImportTimeout extends Error {
+  constructor() { super('The page connection timed out.'); this.name = 'RouteImportTimeout'; }
+}
+
+export const isRecoverableRouteFailure = (error: unknown): boolean =>
+  error instanceof RouteImportTimeout || isChunkLoadFailure(error);
+
+function aborted(): DOMException { return new DOMException('Route was left', 'AbortError'); }
+
+function bounded<T>(work: Promise<T>, milliseconds: number, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const cancel = () => finish(() => reject(aborted()));
+    let settled = false;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      complete();
+    };
+    const timer = setTimeout(() => finish(() => reject(new RouteImportTimeout())), milliseconds);
+    signal.addEventListener('abort', cancel, { once: true });
+    work.then(value => finish(() => resolve(value)), error => finish(() => reject(error)));
+    if (signal.aborted) cancel();
+  });
+}
+
+/** Retry network/module-load failures, never evaluation or rendering bugs.
+ * React.lazy caches rejection, so the route owns this promise and can start
+ * a fresh attempt after a manual retry or after navigating away and back.
+ */
+export async function loadRouteWithRecovery<T>(
+  load: () => Promise<T>,
+  signal: AbortSignal,
+  onAttempt: (attempt: number) => void = () => {},
+  refresh: (signal: AbortSignal) => Promise<void> = signal => refreshFailedChunkAssets(window, signal),
+): Promise<T> {
+  for (let attempt = 0; attempt < ROUTE_IMPORT_ATTEMPTS; attempt++) {
+    if (signal.aborted) throw aborted();
+    onAttempt(attempt);
+    try {
+      // Attach the handler to the actual import as well as the timeout race.
+      // A late rejection after timeout/unmount must not trigger a global reload.
+      const work = Promise.resolve().then(load).catch(error => {
+        if (isChunkLoadFailure(error)) handleChunkFailureLocally(error);
+        throw error;
+      });
+      return await bounded(work, ROUTE_IMPORT_TIMEOUT_MS, signal);
+    } catch (error) {
+      if (signal.aborted) throw aborted();
+      if (!isRecoverableRouteFailure(error) || attempt === ROUTE_IMPORT_ATTEMPTS - 1) throw error;
+      // A short backoff avoids hammering a weak connection. Refresh only
+      // observed build assets before importing again (no blob/eval rewriting).
+      await bounded(new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1))), 2000, signal);
+      await refresh(signal);
+    }
+  }
+  throw new Error('Unreachable route import state');
+}

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   attemptChunkRecovery,
+  handleChunkFailureLocally,
   canAttemptChunkRecovery,
   installChunkRecovery,
   isChunkLoadFailure,
@@ -23,6 +24,7 @@ const createRecoveryTarget = (storedTimestamp: string | null = null) => {
   return { target, listeners, reload };
 };
 
+beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('chunk recovery', () => {
@@ -48,7 +50,7 @@ describe('chunk recovery', () => {
     expect(canAttemptChunkRecovery('not-a-number', 50_000)).toBe(false);
   });
 
-  it('reloads exactly once and preserves failed import rejections while avoiding duplicate reloads', () => {
+  it('reloads exactly once and preserves failed import rejections while avoiding duplicate reloads', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(50_000);
     const { target, listeners, reload } = createRecoveryTarget();
     installChunkRecovery(target as unknown as Window);
@@ -57,25 +59,27 @@ describe('chunk recovery', () => {
     listeners.get('vite:preloadError')!(firstEvent);
     const duplicateEvent = { preventDefault: vi.fn() } as unknown as Event;
     listeners.get('vite:preloadError')!(duplicateEvent);
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(reload).toHaveBeenCalledTimes(1);
     expect(firstEvent.preventDefault).not.toHaveBeenCalled();
     expect(duplicateEvent.preventDefault).not.toHaveBeenCalled();
   });
 
-  it('does not enter a reload loop after the page has already recovered recently', () => {
+  it('does not enter a reload loop after the page has already recovered recently', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(50_000);
     const { target, listeners, reload } = createRecoveryTarget('40000');
     installChunkRecovery(target as unknown as Window);
 
     const event = { preventDefault: vi.fn() } as unknown as Event;
     listeners.get('vite:preloadError')!(event);
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(reload).not.toHaveBeenCalled();
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
 
-  it('recovers with a URL loop guard when sessionStorage cannot be read', () => {
+  it('recovers with a URL loop guard when sessionStorage cannot be read', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(50_000);
     const { target, listeners, reload } = createRecoveryTarget();
     target.sessionStorage.getItem.mockImplementation(() => {
@@ -85,13 +89,14 @@ describe('chunk recovery', () => {
 
     const event = { preventDefault: vi.fn() } as unknown as Event;
     listeners.get('vite:preloadError')!(event);
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(reload).toHaveBeenCalledExactlyOnceWith('https://bannersonthefly.com/terms?source=footer&_botf_refresh=50000#details');
     expect(target.sessionStorage.setItem).not.toHaveBeenCalled();
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
 
-  it('recovers with a URL loop guard when sessionStorage cannot be written', () => {
+  it('recovers with a URL loop guard when sessionStorage cannot be written', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(50_000);
     const { target, listeners, reload } = createRecoveryTarget();
     target.sessionStorage.setItem.mockImplementation(() => {
@@ -101,6 +106,7 @@ describe('chunk recovery', () => {
 
     const event = { preventDefault: vi.fn() } as unknown as Event;
     listeners.get('vite:preloadError')!(event);
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(reload).toHaveBeenCalledExactlyOnceWith('https://bannersonthefly.com/terms?source=footer&_botf_refresh=50000#details');
     expect(event.preventDefault).not.toHaveBeenCalled();
@@ -264,4 +270,28 @@ it('refreshes observed modulepreloads when Safari supplies no failed resource UR
   await vi.advanceTimersByTimeAsync(50);
   expect(fetch).toHaveBeenCalledExactlyOnceWith('https://bannersonthefly.com/assets/GoogleAdsBanner-abc.js', expect.objectContaining({ cache: 'reload' }));
   expect(reload).toHaveBeenCalledOnce();
+});
+
+
+it('lets a caught route import retry without a global reload or swallowed rejection', async () => {
+  const { target, listeners, reload } = createRecoveryTarget();
+  installChunkRecovery(target as unknown as Window);
+  const failure = new TypeError('Importing a module script failed.');
+  const event = new Event('vite:preloadError', { cancelable: true });
+  Object.assign(event, { payload: failure });
+  listeners.get('vite:preloadError')!(event);
+  await Promise.resolve().then(() => handleChunkFailureLocally(failure));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(event.defaultPrevented).toBe(false);
+  expect(reload).not.toHaveBeenCalled();
+  expect(target.sessionStorage.setItem).not.toHaveBeenCalled();
+});
+
+it('cancels a pending preload recovery when monitoring is removed', async () => {
+  const { target, listeners, reload } = createRecoveryTarget();
+  const cleanup = installChunkRecovery(target as unknown as Window);
+  listeners.get('vite:preloadError')!(new Event('vite:preloadError'));
+  cleanup();
+  await vi.runAllTimersAsync();
+  expect(reload).not.toHaveBeenCalled();
 });
