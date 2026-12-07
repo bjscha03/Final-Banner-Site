@@ -277,7 +277,17 @@ export function useAuth() {
       try {
         const currentUser = await getCurrentUser();
         if (!current || version !== loadVersion) return;
-        setUser(currentUser);
+        // Focus/visibility checks parse a fresh object from storage. Preserve
+        // an unchanged identity so dependent page effects do not reload data,
+        // unmount order details and collapse the document's scroll height.
+        // Still publish every actual profile/permission change and sign-out.
+        setUser(previous => previous && currentUser
+          && previous.id === currentUser.id
+          && previous.email === currentUser.email
+          && previous.username === currentUser.username
+          && previous.full_name === currentUser.full_name
+          && previous.is_admin === currentUser.is_admin
+          ? previous : currentUser);
         const session = currentUser ? browserSession(getServerSessionToken()) : null;
         if (session) expiryTimer = setTimeout(() => void loadUser(), Math.min(2_147_483_647, Math.max(0, session.exp * 1000 - Date.now() + 50)));
       } catch (error) {
