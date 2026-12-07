@@ -495,7 +495,7 @@ test('existing review request upgrades to 30%, sends one coupon, and remains com
 
 for (const scenario of ['waiting', 'due', 'retry', 'refunded', 'partial', 'redeemed'] as const) {
   test(`final review attempt: ${scenario}`, async ({ page }) => {
-    const now = new Date('2026-10-26T16:00:00Z');
+    const now = new Date('2026-10-30T16:00:00Z');
     await page.clock.install({ time: now });
     const secondAt = scenario === 'waiting' ? '2026-10-23T16:01:00Z' : '2026-10-23T16:00:00Z';
     let finalAt: string | null = null;
@@ -567,3 +567,38 @@ for (const scenario of ['waiting', 'due', 'retry', 'refunded', 'partial', 'redee
     await page.screenshot({ path: test.info().outputPath(`final-review-${scenario}.png`), fullPage: true });
   });
 }
+
+test('review automation button shows the saved run summary without invoking manual email actions', async ({ page }) => {
+  let starts = 0;
+  let manualSends = 0;
+  const order = { id: ORDER_ID, user_id: null, email: SAFE_TEST_EMAIL, status: 'paid', payment_method: 'stripe',
+    created_at: '2026-11-01T15:00:00Z', total_cents: 2000, subtotal_cents: 2000, tax_cents: 0, items: [] };
+  const summary = { runId: '00000000-0000-4000-8000-000000000050', status: 'completed', dryRun: false,
+    ordersScanned: 25, sent: { initial: 3, followup: 2, final: 1 }, wouldSend: { initial: 0, followup: 0, final: 0 },
+    skipped: 19, skippedReasons: { not_due: 19 }, failed: 0, unconfirmed: 0 };
+  await page.addInitScript(() => {
+    localStorage.setItem('banners_current_user', JSON.stringify({ id: '00000000-0000-0000-0000-000000000001', email: 'admin-browser-test@example.com', is_admin: true }));
+  });
+  await page.route('**/.netlify/functions/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    let body: unknown = { ok: true, issues: [] };
+    if (path.endsWith('/get-orders')) body = adminOrdersReportResponse(order);
+    if (path.endsWith('/get-order')) body = { ok: true, order };
+    if (path.endsWith('/get-abandoned-carts')) body = { carts: [] };
+    if (path.endsWith('/admin-custom-quotes')) body = { ok: true, quotes: [] };
+    if (path.endsWith('/send-review-request')) manualSends++;
+    if (path.endsWith('/review-automation')) {
+      if (route.request().method() === 'POST') { starts++; body = { ok: true, summary: { ...summary, status: 'queued' } }; }
+      else body = { ok: true, summary: starts ? summary : null };
+    }
+    await route.fulfill({ json: body });
+  });
+  await page.goto('/admin/orders');
+  const button = page.getByRole('button', { name: 'Run review automation now', exact: true });
+  await expect(button).toBeVisible();
+  await button.click();
+  await expect(page.getByText('Orders scanned: 25. Sent: initial 3, follow-up 2, final 1. Skipped: 19. Failed: 0.')).toBeVisible();
+  expect(starts).toBe(1); expect(manualSends).toBe(0);
+  await expect(page.getByRole('button', { name: 'Send Review Email', exact: true }).filter({ visible: true })).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath('review-automation-summary.png'), fullPage: true });
+});

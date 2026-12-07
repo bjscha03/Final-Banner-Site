@@ -54,6 +54,7 @@ import StablePreviewImage from '@/components/preview/StablePreviewImage';
 import { getGrommetLabel } from '@/lib/grommets';
 import EditCustomerInfoDialog from '@/components/orders/EditCustomerInfoDialog';
 import ReviewRequestAction, { type ReviewRequestUpdate } from '@/components/orders/ReviewRequestAction';
+import ReviewAutomation from '@/components/orders/ReviewAutomation';
 import AdminRefundOrderAction from '@/components/orders/AdminRefundOrderAction';
 import AdminPartialRefundAction from '@/components/orders/AdminPartialRefundAction';
 import OrderDeliveryEstimate from '@/components/orders/OrderDeliveryEstimate';
@@ -1169,6 +1170,8 @@ const AdminOrders: React.FC = () => {
               </div>
             </div>
           )}
+
+          <ReviewAutomation onCompleted={() => { void loadOrders(page); }} />
 
           {/* Admin Navigation */}
           <div className="mb-6">
