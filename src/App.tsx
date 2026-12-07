@@ -9,6 +9,7 @@ import { captureAttributionFromLocation } from "@/lib/attribution";
 import AnalyticsController from "@/components/AnalyticsController";
 import RouteRobotsPolicy from "@/components/RouteRobotsPolicy";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { recoverableRoute } from "@/components/RecoverableRoute";
 import PromoBanner from "@/components/PromoBanner";
 import Layout from "@/components/Layout";
 // DISABLED: Popup promo flow replaced with static NEW20 code in PromoBanner
@@ -26,7 +27,7 @@ const PageLoader = () => (
 // must not download homepage, trade-show, and blog dependencies before
 // its configurator can render.
 const Index = lazy(() => import("./pages/Index"));
-const Design = lazy(() => import("./pages/Design"));
+const Design = recoverableRoute(() => import("./pages/Design"));
 // DesignEditor route removed — redirects to /design
 const DesignComplete = lazy(() => import("./pages/DesignComplete"));
 const CanvaEditor = lazy(() => import("./pages/CanvaEditor"));
@@ -69,7 +70,7 @@ const BlogTagPage = lazy(() => import("./pages/BlogTagPage"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 // Google Ads landing page - lazy load
-const GoogleAdsBanner = lazy(() => import("./pages/GoogleAdsBanner"));
+const GoogleAdsBanner = recoverableRoute(() => import("./pages/GoogleAdsBanner"));
 
 const PoliticalSigns = lazy(() => import("./pages/PoliticalSigns"));
 

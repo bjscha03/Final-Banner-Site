@@ -202,3 +202,16 @@ it('merges recovery diagnostics into the same incident while navigation is pendi
   expect(sent.kind).toBe('page_crash');
   expect(sent.details).toMatchObject({ recoveryAttempted: true, recovery: 'reload_requested', source: '/assets/landing.js', componentStack: 'at Lazy' });
 });
+
+it('labels an in-page route retry without claiming a page crash or document reload', async () => {
+  delete (window as Window & { __botfRecoveryPending?: boolean }).__botfRecoveryPending;
+  const { reportPageIssue, flushSiteIssues } = await import('./siteIssueReporter');
+  const { handleChunkFailureLocally } = await import('./chunkRecovery');
+  const error = new TypeError('Importing a module script failed.');
+  handleChunkFailureLocally(error);
+  reportPageIssue('page_error', error);
+  await flushSiteIssues();
+  const sent = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+  expect(sent.kind).toBe('page_error');
+  expect(sent.details).toMatchObject({ recoveryAttempted: true, recovery: 'route_retry' });
+});

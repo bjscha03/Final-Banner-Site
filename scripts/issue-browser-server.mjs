@@ -10,6 +10,7 @@ const json = (res, value, status = 200) => {
   res.end(JSON.stringify(value));
 };
 await preview({
+  build: { outDir: process.env.ROUTE_QA_DIST || 'dist' },
   preview: { host: '127.0.0.1', port: 4177, strictPort: true },
   plugins: [{
     name: 'issue-browser-http-fixtures',
@@ -19,19 +20,23 @@ await preview({
           const url = new URL(req.url, 'http://127.0.0.1:4177');
           if (url.pathname.startsWith('/__issue_qa/failure/')) {
             const id = url.pathname.split('/').pop();
-            failures.set(id, url.searchParams.get('mode'));
+            failures.set(id, { mode: url.searchParams.get('mode'), asset: url.searchParams.get('asset') || 'GoogleAdsBanner', hits: 0, failed: 0 });
             return json(res, { ok: true });
           }
+          if (url.pathname.startsWith('/__issue_qa/status/')) return json(res, failures.get(url.pathname.split('/').pop()) || null);
           if (url.pathname.startsWith('/__issue_qa/upload/')) {
             return json(res, uploads.get(decodeURIComponent(url.pathname.split('/').pop())) || null);
           }
-          if (/\/assets\/GoogleAdsBanner-[^/]+\.js$/.test(url.pathname)) {
+          if (/^\/assets\/[A-Za-z0-9_-]+\.js$/.test(url.pathname)) {
             const id = req.headers.cookie?.match(/(?:^|;\s*)bof_issue_qa_case=([^;]+)/)?.[1];
-            const mode = failures.get(id);
-            if (mode === 'transient' || mode === 'persistent') {
-              if (mode === 'transient') failures.delete(id);
-              res.writeHead(503, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
-              return res.end('Temporary asset failure for recovery regression');
+            const entry = failures.get(id);
+            if (entry && url.pathname.startsWith(`/assets/${entry.asset}-`)) {
+              entry.hits++;
+              if (entry.mode === 'persistent' || (entry.mode === 'transient' && entry.failed === 0)) {
+                entry.failed++;
+                res.writeHead(503, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
+                return res.end('Temporary asset failure for recovery regression');
+              }
             }
           }
           if (url.pathname === '/.netlify/functions/upload-file' && req.method === 'POST') {

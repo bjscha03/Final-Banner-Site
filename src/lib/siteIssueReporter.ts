@@ -1,7 +1,7 @@
 import { isProductionHost } from './environment';
 import { isCurrentDeviceInternal } from './trackingPolicy';
 import { issueDetails, issuePage, type SiteIssueInput, type SiteIssueKind } from './siteIssueSchema';
-import { isChunkLoadFailure, isChunkRecoveryPending } from './chunkRecovery';
+import { isChunkLoadFailure, isChunkRecoveryPending, isChunkFailureHandledLocally } from './chunkRecovery';
 
 const QUEUE_KEY = 'bof_issue_queue_v1';
 const SESSION_KEY = 'bof_issue_session_v1';
@@ -165,7 +165,9 @@ export function reportPageIssue(kind: 'page_error' | 'page_crash', error: unknow
     const errorName = err && ['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'ChunkLoadError'].includes(err.name) ? err.name : 'Error';
     const frame = (err?.stack || '').match(/(\/assets\/[A-Za-z0-9_.-]+\.js):(\d+):(\d+)/);
     const sourcePath = source ? new URL(source, window.location.origin).pathname : frame?.[1];
-    reportSiteIssue(kind, { errorMessage: err?.message || (typeof error === 'string' ? error : 'Non-Error rejection'), stack: err?.stack, componentStack, errorName, source: sourcePath, recovery: /^Script error\.?$/.test(err?.message || String(error)) ? 'browser_details_withheld' : undefined, line: line || Number(frame?.[2] || 0), column: column || Number(frame?.[3] || 0) });
+    reportSiteIssue(kind, { errorMessage: err?.message || (typeof error === 'string' ? error : 'Non-Error rejection'), stack: err?.stack, componentStack, errorName, source: sourcePath, recovery: /^Script error\.?$/.test(err?.message || String(error)) ? 'browser_details_withheld' : undefined, line: line || Number(frame?.[2] || 0), column: column || Number(frame?.[3] || 0),
+      ...(isChunkFailureHandledLocally(error) ? { recovery: 'route_retry', recoveryAttempted: true } : {}),
+    });
   } catch { /* Error reporting itself must remain safe. */ }
 }
 export function isFirstPartyScriptSource(source: string, pageOrigin: string, assetBase = import.meta.env.BASE_URL): boolean {
@@ -213,7 +215,9 @@ export function installSiteIssueMonitoring() {
   }, true);
   window.addEventListener('vite:preloadError', event => {
     const reason = (event as Event & { payload?: unknown }).payload;
-    reportPageIssue('page_error', reason);
+    // Vite emits before the import rejects. Let a route claim its retry so
+    // diagnostics distinguish in-page recovery from a forced document reload.
+    setTimeout(() => reportPageIssue('page_error', reason), 0);
   });
   window.addEventListener('popstate', () => recordIssueAction('navigation'));
 

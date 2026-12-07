@@ -14,22 +14,22 @@ test.beforeEach(async ({ page }) => {
   }));
 });
 
-test('a transient module failure recovers the banner builder exactly once and preserves browser storage', async ({ page, context, baseURL }) => {
+test('a transient module failure recovers an unmanaged route exactly once and preserves browser storage', async ({ page, context, baseURL }) => {
   const id = randomUUID();
   await context.addCookies([{ name: 'bof_issue_qa_case', value: id, url: baseURL! }]);
-  await page.request.get(`/__issue_qa/failure/${id}?mode=transient`);
+  await page.request.get(`/__issue_qa/failure/${id}?mode=transient&asset=Terms`);
   const failedAssets: string[] = [];
-  page.on('response', response => { if (response.status() === 503 && response.url().includes('/assets/GoogleAdsBanner-')) failedAssets.push(response.url()); });
+  page.on('response', response => { if (response.status() === 503 && response.url().includes('/assets/Terms-')) failedAssets.push(response.url()); });
   const navigations: string[] = [];
   page.on('request', request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations.push(request.url()); });
   await page.addInitScript(() => {
     if (!new URL(location.href).searchParams.has('_botf_refresh')) sessionStorage.setItem('qa-design-marker', 'keep-my-design');
   });
-  await page.goto(path, { waitUntil: 'commit' });
-  await expect(page.getByLabel(/^Upload (?:your )?artwork$/i).first()).toBeVisible();
+  await page.goto('/terms?source=issue-regression', { waitUntil: 'commit' });
+  await expect(page.getByRole('heading', { name: 'Terms and Conditions', exact: true })).toBeVisible();
   expect(failedAssets).toHaveLength(1);
   expect(navigations.filter(url => url.includes('_botf_refresh='))).toHaveLength(1);
-  expect(new URL(page.url()).searchParams.get('product')).toBe('banner');
+  expect(new URL(page.url()).searchParams.get('source')).toBe('issue-regression');
   expect(await page.evaluate(() => sessionStorage.getItem('qa-design-marker'))).toBe('keep-my-design');
   await expect(page.getByRole('button', { name: 'Reload page', exact: true })).toHaveCount(0);
 });
@@ -37,16 +37,16 @@ test('a transient module failure recovers the banner builder exactly once and pr
 test('a persistent module failure stops after one recovery and offers a working manual retry', async ({ page, context, baseURL }) => {
   const id = randomUUID();
   await context.addCookies([{ name: 'bof_issue_qa_case', value: id, url: baseURL! }]);
-  await page.request.get(`/__issue_qa/failure/${id}?mode=persistent`);
+  await page.request.get(`/__issue_qa/failure/${id}?mode=persistent&asset=Terms`);
   const navigations: string[] = [];
   page.on('request', request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations.push(request.url()); });
-  await page.goto(path, { waitUntil: 'commit' });
+  await page.goto('/terms?source=issue-regression', { waitUntil: 'commit' });
   await expect(page).toHaveURL(/_botf_refresh=/);
   await expect(page.getByRole('button', { name: 'Reload page', exact: true })).toBeVisible();
   expect(navigations.filter(url => url.includes('_botf_refresh='))).toHaveLength(1);
-  await page.request.get(`/__issue_qa/failure/${id}?mode=off`);
+  await page.request.get(`/__issue_qa/failure/${id}?mode=off&asset=Terms`);
   await page.getByRole('button', { name: 'Reload page', exact: true }).click();
-  await expect(page.getByLabel(/^Upload (?:your )?artwork$/i).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Terms and Conditions', exact: true })).toBeVisible();
 });
 
 test('WebP goes through the banner uploader unchanged and displays a usable preview', async ({ page }) => {

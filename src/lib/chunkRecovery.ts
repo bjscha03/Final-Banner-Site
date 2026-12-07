@@ -4,6 +4,14 @@ type ManualRecoveryWindow = Pick<Window, 'location' | 'sessionStorage'> & Partia
 type RecoveryWindow = ManualRecoveryWindow & Pick<Window, 'addEventListener' | 'removeEventListener'>;
 const failedAssets = new WeakMap<object, Set<string>>();
 const pendingNavigations = new WeakSet<object>();
+const locallyHandledFailures = new WeakSet<object>();
+
+/** A route loader is recovering this rejection without replacing the document. */
+export function handleChunkFailureLocally(reason: unknown): void {
+  if (reason && typeof reason === 'object') locallyHandledFailures.add(reason);
+}
+
+export const isChunkFailureHandledLocally = (reason: unknown): boolean => !!reason && typeof reason === 'object' && locallyHandledFailures.has(reason);
 
 function rememberFailedAsset(target: ManualRecoveryWindow, event: Event) {
   const element = event.target as (HTMLLinkElement & HTMLScriptElement) | null;
@@ -18,9 +26,7 @@ function rememberFailedAsset(target: ManualRecoveryWindow, event: Event) {
   } catch { /* Ignore unrelated or malformed resource URLs. */ }
 }
 
-function navigateAfterAssetRefresh(target: ManualRecoveryWindow, destination: string) {
-  if (pendingNavigations.has(target)) return;
-  pendingNavigations.add(target);
+export function refreshFailedChunkAssets(target: ManualRecoveryWindow = window, signal?: AbortSignal): Promise<void> {
   // Safari can reject import() without firing an error on its modulepreload
   // link. In that case the DOM still identifies the current build's modules.
   // Refresh only those application assets; never guess a URL or execute text.
@@ -29,28 +35,40 @@ function navigateAfterAssetRefresh(target: ManualRecoveryWindow, destination: st
       rememberFailedAsset(target, { target: element } as unknown as Event);
     }
   }
-  if (!target.fetch || !failedAssets.get(target)?.size) {
-    target.location.replace(destination);
-    return;
-  }
+  if (!target.fetch || !failedAssets.get(target)?.size || signal?.aborted) return Promise.resolve();
   // WebKit can retain failed module downloads across page navigation. Refresh
-  // their HTTP cache entries before replacing the document, without executing
+  // their HTTP cache entries before re-importing or replacing the document, without executing
   // fetched text. A bounded deadline still permits recovery during an outage.
   // Confirmed upstream: https://github.com/getgrav/grav-plugin-admin2/issues/181
-  setTimeout(() => {
+  return new Promise(resolve => {
     const controller = new AbortController();
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
       clearTimeout(deadline);
-      target.location.replace(destination);
+      signal?.removeEventListener('abort', cancel);
+      resolve();
     };
+    const cancel = () => { controller.abort(); finish(); };
     const deadline = setTimeout(() => { controller.abort(); finish(); }, 3000);
+    signal?.addEventListener('abort', cancel, { once: true });
     void Promise.allSettled([...failedAssets.get(target)!].map(async url => {
       const response = await target.fetch!(url, { cache: 'reload', credentials: 'same-origin', signal: controller.signal });
       await response.arrayBuffer();
     })).then(finish);
+  });
+}
+
+function navigateAfterAssetRefresh(target: ManualRecoveryWindow, destination: string) {
+  if (pendingNavigations.has(target)) return;
+  pendingNavigations.add(target);
+  if (!target.fetch || (!failedAssets.get(target)?.size && !target.document)) {
+    target.location.replace(destination);
+    return;
+  }
+  setTimeout(() => {
+    void refreshFailedChunkAssets(target).then(() => target.location.replace(destination));
   }, 50);
 }
 
@@ -129,14 +147,24 @@ export const installChunkRecovery = (target: RecoveryWindow = window): (() => vo
     const error = event as ErrorEvent;
     if (isChunkLoadFailure(error.error || error.message)) attemptChunkRecovery(target);
   };
-  const handlePreloadError = (_event: Event): void => {
-    attemptChunkRecovery(target);
+  const preloadTimers = new Set<ReturnType<typeof setTimeout>>();
+  const handlePreloadError = (event: Event): void => {
+    const reason = (event as Event & { payload?: unknown }).payload;
+    // Vite dispatches before rejecting the import promise. Give its caller a
+    // turn to catch/claim the failure; otherwise a handled retry still reloads
+    // the page before it can succeed. Unclaimed imports retain legacy recovery.
+    const timer = setTimeout(() => {
+      preloadTimers.delete(timer);
+      if (!isChunkFailureHandledLocally(reason)) attemptChunkRecovery(target);
+    }, 0);
+    preloadTimers.add(timer);
     // Do NOT preventDefault here. Vite 5 otherwise resolves a failed import
     // with undefined and React.lazy crashes reading module.default while the
     // navigation is pending (observed in Safari and Chrome production reports).
   };
 
   const handleUnhandledRejection = (event: PromiseRejectionEvent): void => {
+    if (isChunkFailureHandledLocally(event.reason)) return;
     if (!isChunkLoadFailure(event.reason)) return;
     if (attemptChunkRecovery(target)) event.preventDefault();
   };
@@ -146,6 +174,7 @@ export const installChunkRecovery = (target: RecoveryWindow = window): (() => vo
   target.addEventListener('unhandledrejection', handleUnhandledRejection);
 
   const cleanup = () => {
+    preloadTimers.forEach(clearTimeout);
     target.removeEventListener('error', handleAssetError, true);
     target.removeEventListener('vite:preloadError', handlePreloadError);
     target.removeEventListener('unhandledrejection', handleUnhandledRejection);
