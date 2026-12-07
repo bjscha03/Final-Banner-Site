@@ -50,6 +50,13 @@ for (const path of ['/google-ads-banner', '/design']) {
 
     await expect(page.getByLabel(/^Upload (?:your )?artwork$/i).first()).toBeVisible();
     const strip = page.locator('[data-real-orders-strip]');
+    if (page.viewportSize()!.width < 1024) {
+      // Both routes intentionally omit the strip in the compact mobile flow.
+      // Verify that layout first, then expose the desktop strip in the same
+      // document to check its icons/controls without a navigation or reload.
+      await expect(strip).toHaveCount(0);
+      await page.setViewportSize({ width: 1280, height: 900 });
+    }
     await expect(strip).toBeVisible();
     await expect(strip.locator('img')).toHaveCount(232);
     await strip.getByRole('button', { name: 'Pause delivery photos' }).click();
