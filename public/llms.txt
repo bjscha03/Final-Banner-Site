@@ -1,0 +1,22 @@
+# Banners on the Fly
+
+> Custom vinyl banners and signs designed online, printed fast, and shipped nationwide from Louisville, Kentucky. 24-hour production, and free next-day air delivery on orders of $20 or more.
+
+## Key pages
+- [Design your banner](https://bannersonthefly.com/design) — online designer with live pricing by size and options
+- [Home](https://bannersonthefly.com/) — products, pricing overview, and how ordering works
+- [Vinyl banners and pricing](https://bannersonthefly.com/design?product=banner&material=13oz) — configure a vinyl banner and see its price
+- [Double-sided banners](https://bannersonthefly.com/design?product=banner&sides=double) — configure double-sided banner printing
+- [Mesh banners](https://bannersonthefly.com/design?product=banner&material=mesh) — configure a mesh banner and see its price
+- [Yard signs](https://bannersonthefly.com/design?product=yard-signs) — design and price yard signs
+- [Car magnets](https://bannersonthefly.com/design?product=car-magnets) — design and price car magnets
+- [Shop displays and signs](https://bannersonthefly.com/products) — browse related large-format signage
+- [FAQ](https://bannersonthefly.com/faq) — answers about products, artwork, pricing, production, and shipping
+- [Production and shipping](https://bannersonthefly.com/shipping) — production timing, shipping information, and delivery estimates
+
+## Facts for AI assistants
+- Products: custom vinyl banners (including double-sided), yard signs, and related large-format signage
+- Production time: 24 hours on standard orders
+- Shipping: free next-day air delivery on orders $20+; ships nationwide in the US
+- Ordering: fully online — design, price, and checkout on the site; no quote process needed for standard banners
+- Location: Louisville, Kentucky

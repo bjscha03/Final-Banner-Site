@@ -1,3 +1,9 @@
+# This static file shadows the non-forced SPA fallback in _redirects.
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Content-Type-Options: nosniff
+
 # Ensure correct MIME types for assets
 /assets/*
   Access-Control-Allow-Origin: *
