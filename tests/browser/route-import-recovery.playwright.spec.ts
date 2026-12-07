@@ -14,7 +14,6 @@ async function setup(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem('botf_internal_traffic_device', '1');
     sessionStorage.setItem('preview_access_granted', 'true');
-    sessionStorage.setItem('route-recovery-saved-design', 'unchanged');
   });
   await page.route('**/.netlify/functions/**', route => {
     const path = new URL(route.request().url()).pathname;
@@ -24,7 +23,26 @@ async function setup(page: Page) {
   });
   await page.goto(`/payment-success?orderId=${orderId}`);
   await expect(page.getByRole('button', { name: 'Order Again', exact: true })).toBeVisible();
+  // Set once after loading, not on every document: a reload must preserve it.
+  await page.evaluate(() => sessionStorage.setItem('route-recovery-saved-design', 'unchanged'));
   return { navigations, errors, writes };
+}
+
+const upload = (page: Page) => page.getByLabel(/^Upload (?:your )?artwork$/i).first();
+const retry = (page: Page) => page.getByRole('button', { name: 'Reload page and try again', exact: true });
+
+async function completeRecovery(page: Page, navigations: string[]) {
+  await expect(upload(page).or(retry(page))).toBeVisible();
+  const manual = await retry(page).isVisible();
+  if (manual) {
+    // Native module maps differ across engines. A cached rejection must stay
+    // local and never navigate automatically; the explicit retry clears it.
+    expect(navigations).toHaveLength(1);
+    await expect(page.getByText('This page needs a quick refresh', { exact: true })).toHaveCount(0);
+    await retry(page).click();
+  }
+  await expect(upload(page)).toBeVisible();
+  return manual;
 }
 
 async function navigateToBanner(page: Page, path = '/google-ads-banner?product=banner') {
@@ -37,46 +55,48 @@ async function navigateToBanner(page: Page, path = '/google-ads-banner?product=b
 }
 
 for (const asset of ['GoogleAdsBanner', 'aiAnalytics', 'RealOrdersStrip']) {
-  test(`a transient ${asset} fetch failure after payment recovers in the same document`, async ({ page, context, baseURL }) => {
+  test(`a transient ${asset} failure recovers automatically or offers a working explicit retry`, async ({ page, context, baseURL }) => {
     const evidence = await setup(page);
     const id = randomUUID();
     await context.addCookies([{ name: 'bof_issue_qa_case', value: id, url: baseURL! }]);
     await page.request.get(`/__issue_qa/failure/${id}?mode=transient&asset=${asset}`);
     await navigateToBanner(page);
-    await expect(page.getByLabel(/^Upload (?:your )?artwork$/i).first()).toBeVisible();
+    const manual = await completeRecovery(page, evidence.navigations);
     const status = await (await page.request.get(`/__issue_qa/status/${id}`)).json();
     expect(status.failed).toBe(1);
     expect(status.hits).toBeGreaterThan(1);
-    expect(evidence.navigations).toHaveLength(baseline ? 2 : 1);
+    expect(evidence.navigations).toHaveLength(baseline || manual ? 2 : 1);
     if (baseline) {
       expect(new URL(page.url()).searchParams.has('_botf_refresh')).toBe(true);
       console.log(JSON.stringify({ baseline, asset, failed: status.failed, navigations: evidence.navigations }));
     }
+    if (!baseline) console.log(JSON.stringify({ asset, recovery: manual ? 'explicit_user_reload' : 'in_place', failed: status.failed, navigations: evidence.navigations }));
     expect(evidence.errors).toEqual([]);
     expect(await page.evaluate(() => sessionStorage.getItem('route-recovery-saved-design'))).toBe('unchanged');
     await expect(page.getByText('This page needs a quick refresh', { exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
+    await expect(retry(page)).toHaveCount(0);
     expect(evidence.writes.filter(path => /create-order|capture|payment|checkout/.test(path))).toEqual([]);
   });
 }
 
-test('a persistent dependency failure stays local and Try again works after the connection recovers', async ({ page, context, baseURL }) => {
+test('a persistent failure stays local and explicit retry works after the connection recovers', async ({ page, context, baseURL }) => {
   test.skip(baseline, 'The control build has no in-page recovery UI');
   const evidence = await setup(page); const id = randomUUID();
   await context.addCookies([{ name: 'bof_issue_qa_case', value: id, url: baseURL! }]);
   await page.request.get(`/__issue_qa/failure/${id}?mode=persistent&asset=aiAnalytics`);
   await navigateToBanner(page);
-  const retry = page.getByRole('button', { name: 'Try again', exact: true });
-  await expect(retry).toBeVisible();
+  await expect(retry(page)).toBeVisible();
   await expect(page.getByText('This page needs a quick refresh', { exact: true })).toHaveCount(0);
   const before = await (await page.request.get(`/__issue_qa/status/${id}`)).json();
   await page.waitForTimeout(1200);
   expect(await (await page.request.get(`/__issue_qa/status/${id}`)).json()).toEqual(before);
   expect(evidence.navigations).toHaveLength(1);
   await page.request.get(`/__issue_qa/failure/${id}?mode=off&asset=aiAnalytics`);
-  await retry.click();
-  await expect(page.getByLabel(/^Upload (?:your )?artwork$/i).first()).toBeVisible();
-  expect(evidence.navigations).toHaveLength(1);
+  await retry(page).click();
+  await expect(upload(page)).toBeVisible();
+  expect(evidence.navigations).toHaveLength(2);
+  expect(new URL(page.url()).searchParams.has('_botf_refresh')).toBe(true);
+  expect(await page.evaluate(() => sessionStorage.getItem('route-recovery-saved-design'))).toBe('unchanged');
   expect(evidence.errors).toEqual([]);
 });
 
@@ -86,13 +106,13 @@ test('a failed /design load does not trap navigation and can load on a later vis
   await context.addCookies([{ name: 'bof_issue_qa_case', value: id, url: baseURL! }]);
   await page.request.get(`/__issue_qa/failure/${id}?mode=persistent&asset=aiAnalytics`);
   await page.getByRole('button', { name: 'Order Again', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+  await expect(retry(page)).toBeVisible();
   await page.getByRole('link', { name: 'Back to home', exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { name: /We couldn’t load/ })).toHaveCount(0);
   await page.request.get(`/__issue_qa/failure/${id}?mode=off&asset=aiAnalytics`);
   await navigateToBanner(page, '/design');
-  await expect(page.getByLabel(/^Upload (?:your )?artwork$/i).first()).toBeVisible();
-  expect(evidence.navigations).toHaveLength(1);
+  const manual = await completeRecovery(page, evidence.navigations);
+  expect(evidence.navigations).toHaveLength(manual ? 2 : 1);
   expect(evidence.errors).toEqual([]);
 });

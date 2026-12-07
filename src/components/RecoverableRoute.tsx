@@ -12,7 +12,6 @@ type RouteState = { page?: ComponentType; error?: unknown; attempt: number };
  * document remain usable even if all automatic attempts fail. */
 export function recoverableRoute(load: () => Promise<RouteModule>) {
   return function RecoverableRoute() {
-    const [generation, setGeneration] = useState(0);
     const [state, setState] = useState<RouteState>({ attempt: 0 });
 
     useEffect(() => {
@@ -35,7 +34,7 @@ export function recoverableRoute(load: () => Promise<RouteModule>) {
         setState(previous => ({ ...previous, error }));
       });
       return () => controller.abort();
-    }, [generation]);
+    }, []);
 
     if (state.page) { const Page = state.page; return <Page />; }
     if (state.error && !isRecoverableRouteFailure(state.error)) throw state.error;
@@ -47,12 +46,11 @@ export function recoverableRoute(load: () => Promise<RouteModule>) {
             {state.error ? (
               <>
                 <h1 className="text-2xl font-bold text-slate-950">We couldn’t load the banner designer</h1>
-                <p className="mt-3 text-sm leading-6 text-slate-600">Your saved design and cart are still here. Check your connection, then try again.</p>
-                <button type="button" className="mt-6 rounded-lg bg-orange-600 px-5 py-3 font-bold text-white" onClick={() => {
-                  setState({ attempt: 0 });
-                  setGeneration(value => value + 1);
-                }}>Try again</button>
-                <button type="button" className="ml-3 mt-4 underline" onClick={() => reloadLatestVersion()}>Reload latest version</button>
+                <p className="mt-3 text-sm leading-6 text-slate-600">Your saved design and cart are still here. Check your connection, then reload this page to try again.</p>
+                {/* Some browsers retain a rejected native module graph even
+                    after a successful cache refresh. An explicit retry needs
+                    a new document, not another copy of the cached rejection. */}
+                <button type="button" className="mt-6 rounded-lg bg-orange-600 px-5 py-3 font-bold text-white" onClick={() => reloadLatestVersion()}>Reload page and try again</button>
               </>
             ) : (
               <p role="status" className="text-lg text-slate-700">{state.attempt ? 'Reconnecting to the banner designer…' : 'Loading the banner designer…'}</p>
