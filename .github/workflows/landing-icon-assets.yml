@@ -48,6 +48,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium webkit
       - name: Build unchanged main as the failure control
+        id: baseline
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: |
@@ -55,7 +56,10 @@ jobs:
           ln -s "$PWD/node_modules" ../asset-baseline/node_modules
           cd ../asset-baseline
           npx vite build
+          node --input-type=module -e "import fs from 'node:fs'; console.log('has_legacy_spinner=' + fs.readdirSync('dist/assets').some(name => /^loader-circle-.*\\.js$/.test(name)));" >> "$GITHUB_OUTPUT"
       - name: Reproduce main's spinner import failure in Chromium and mobile WebKit
+        # Once main contains this fix, the legacy failure no longer exists.
+        if: steps.baseline.outputs.has_legacy_spinner == 'true'
         env:
           ASSET_QA_DIST: ../asset-baseline/dist
           ASSET_QA_BASELINE: '1'
