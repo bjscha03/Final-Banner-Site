@@ -53,6 +53,70 @@ it('updates mounted account views immediately after activation and sign-out even
   expect(element.textContent).toBe('signed out');
 });
 
+it('keeps the same user snapshot across focus, visibility and unchanged identity refreshes', async () => {
+  let snapshot: ReturnType<typeof useAuth>;
+  const identityEffects = vi.fn();
+  function Observer() {
+    snapshot = useAuth();
+    React.useEffect(() => { if (snapshot.user) identityEffects(); }, [snapshot.user]);
+    return null;
+  }
+  current();
+  await act(async () => { root.render(<Observer />); });
+  const original = snapshot!.user;
+  for (const event of ['focus', 'visibilitychange', 'user-changed']) {
+    await act(async () => {
+      if (event === 'visibilitychange') {
+        vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+        document.dispatchEvent(new Event(event));
+      } else window.dispatchEvent(new Event(event));
+    });
+    expect(snapshot!.user, event).toBe(original);
+    expect(snapshot!.loading).toBe(false);
+  }
+  // A renewed credential for the same account must still reset the expiry
+  // timer, but must not look like an account change to page data effects.
+  await act(async () => {
+    current(userA, token(userA, Math.floor(Date.now() / 1000) + 7200));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'banners_server_session' }));
+    await new Promise(resolve => setTimeout(resolve, 5));
+  });
+  expect(snapshot!.user).toBe(original);
+  expect(identityEffects).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { email: 'updated@customer.com' },
+  { username: 'updated-name' },
+  { full_name: 'Updated Customer' },
+  { is_admin: true },
+])('publishes real profile/permission changes on focus: %j', async (change) => {
+  let snapshot: ReturnType<typeof useAuth>;
+  function Observer() { snapshot = useAuth(); return null; }
+  current();
+  await act(async () => { root.render(<Observer />); });
+  const original = snapshot!.user;
+  await act(async () => {
+    localStorage.setItem('banners_current_user', JSON.stringify({ ...userA, ...change }));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(snapshot!.user).not.toBe(original);
+  expect(snapshot!.user).toMatchObject(change);
+});
+
+it('removes expired admin access when a backgrounded tab becomes visible', async () => {
+  current({ ...userA, is_admin: true });
+  await mount();
+  expect(element.textContent).toBe(userA.email);
+  await act(async () => {
+    setServerSessionToken(token(userA, Math.floor(Date.now() / 1000) - 1));
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(element.textContent).toBe('signed out');
+  expect(localStorage.getItem('banners_server_session')).toBeNull();
+});
+
 it('clears missing, expired, malformed, or different-account credentials instead of keeping an unusable signed-in screen', async () => {
   for (const credential of [null, token(userA, Math.floor(Date.now() / 1000) - 1), 'invalid-token', token(userB)]) {
     localStorage.setItem('banners_current_user', JSON.stringify(userA));

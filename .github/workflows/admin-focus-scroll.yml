@@ -1,0 +1,37 @@
+name: Admin focus and scroll preservation
+on:
+  pull_request:
+    paths:
+      - 'src/lib/auth*'
+      - 'src/lib/serverAuth*'
+      - 'src/pages/admin/**'
+      - 'src/hooks/useSiteIssues*'
+      - 'tests/browser/admin-focus-scroll.playwright.spec.ts'
+      - 'playwright.admin-focus.config.ts'
+      - '.github/workflows/admin-focus-scroll.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  admin-focus-scroll:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - name: Identity, expiry, admin hydration and unchanged discount behavior
+        run: npx vitest run src/lib/auth.lifecycle.test.tsx src/lib/auth.logout.test.ts src/lib/serverAuth.session.test.ts src/store/cart.adminHydration.test.ts src/hooks/useAutomaticFirstOrderDiscount.test.tsx
+      - run: npx vite build
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Orders and issue log retain scroll through tab-return events
+        run: npx playwright test --config=playwright.admin-focus.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: admin-focus-scroll-results
+          path: test-results/
+          retention-days: 7
