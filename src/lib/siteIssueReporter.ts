@@ -2,6 +2,7 @@ import { isProductionHost } from './environment';
 import { isCurrentDeviceInternal } from './trackingPolicy';
 import { issueDetails, issuePage, type SiteIssueInput, type SiteIssueKind } from './siteIssueSchema';
 import { isChunkLoadFailure, isChunkRecoveryPending, isChunkFailureHandledLocally } from './chunkRecovery';
+import { RouteImportTimeout } from './routeImportRecovery';
 
 const QUEUE_KEY = 'bof_issue_queue_v1';
 const SESSION_KEY = 'bof_issue_session_v1';
@@ -167,6 +168,8 @@ export function reportPageIssue(kind: 'page_error' | 'page_crash', error: unknow
     const sourcePath = source ? new URL(source, window.location.origin).pathname : frame?.[1];
     reportSiteIssue(kind, { errorMessage: err?.message || (typeof error === 'string' ? error : 'Non-Error rejection'), stack: err?.stack, componentStack, errorName, source: sourcePath, recovery: /^Script error\.?$/.test(err?.message || String(error)) ? 'browser_details_withheld' : undefined, line: line || Number(frame?.[2] || 0), column: column || Number(frame?.[3] || 0),
       ...(isChunkFailureHandledLocally(error) ? { recovery: 'route_retry', recoveryAttempted: true } : {}),
+      ...(error instanceof RouteImportTimeout ? { errorName: error.name, phase: 'route_import', stage: error.stage,
+        attempt: error.attempt, timeoutMs: error.timeoutMs, durationMs: error.durationMs } : {}),
     });
   } catch { /* Error reporting itself must remain safe. */ }
 }

@@ -116,3 +116,38 @@ test('a failed /design load does not trap navigation and can load on a later vis
   expect(evidence.navigations).toHaveLength(manual ? 2 : 1);
   expect(evidence.errors).toEqual([]);
 });
+
+test('a late designer module becomes usable after all deadlines without replacing the document', async ({ page }) => {
+  test.setTimeout(120_000);
+  const evidence = await setup(page);
+  const control = process.env.ROUTE_TIMEOUT_BASELINE === '1';
+  let release!: () => void; let heldUrl = '';
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/assets\/Design-[A-Za-z0-9_-]+\.js$/, async route => {
+    heldUrl = route.request().url();
+    await gate;
+    // A cache-refresh request can be cancelled by its own bounded deadline.
+    await route.continue().catch(() => {});
+  });
+  try {
+    await navigateToBanner(page, '/design');
+    await expect.poll(() => heldUrl).not.toBe('');
+    // Use the real 20-second deadlines: no accelerated browser clock.
+    await expect(retry(page)).toBeVisible({ timeout: 90_000 });
+    expect(evidence.navigations).toHaveLength(1);
+    release();
+    // Prove that the actual built module has finished, not just its HTTP fetch.
+    expect(await page.evaluate(url => import(url).then(module => typeof module.default), heldUrl)).toBe('function');
+    if (control) {
+      await expect(retry(page)).toBeVisible();
+      await expect(upload(page)).toHaveCount(0);
+    } else {
+      await expect(upload(page)).toBeVisible();
+      await expect(retry(page)).toHaveCount(0);
+    }
+    expect(evidence.navigations).toHaveLength(1);
+    expect(evidence.errors).toEqual([]);
+    expect(await page.evaluate(() => sessionStorage.getItem('route-recovery-saved-design'))).toBe('unchanged');
+    console.log(JSON.stringify({ timeoutControl: control, moduleReady: true, designerReady: !control, documentLoads: evidence.navigations.length }));
+  } finally { release(); }
+});

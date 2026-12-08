@@ -7,6 +7,7 @@ on:
       - 'src/lib/routeImportRecovery*'
       - 'src/lib/chunkRecovery*'
       - 'src/lib/siteIssueReporter*'
+      - 'src/lib/siteIssueSchema*'
       - 'tests/browser/route-import-recovery*'
       - 'scripts/issue-browser-server.mjs'
       - 'playwright.routes.config.ts'
@@ -69,7 +70,7 @@ jobs:
           ROUTE_QA_BASELINE: '1'
         run: npx playwright test --config=playwright.routes.config.ts
       - name: Verify retry limits, cancellation, diagnostics and legacy recovery
-        run: npx vitest run src/lib/routeImportRecovery.test.ts src/lib/chunkRecovery.test.ts src/lib/siteIssueReporter.test.ts src/components/ErrorBoundary.test.tsx
+        run: npx vitest run src/lib/routeImportRecovery.test.ts src/lib/chunkRecovery.test.ts src/lib/siteIssueReporter.test.ts src/components/ErrorBoundary.test.tsx src/components/RecoverableRoute.test.tsx
       - name: Production build and checkout release gates
         run: npm run build
       - name: Paid confirmation to banner navigation in Chromium and mobile WebKit

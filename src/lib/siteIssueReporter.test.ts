@@ -215,3 +215,20 @@ it('labels an in-page route retry without claiming a page crash or document relo
   expect(sent.kind).toBe('page_error');
   expect(sent.details).toMatchObject({ recoveryAttempted: true, recovery: 'route_retry' });
 });
+
+it('reports route timeout stage, budget, attempt and actual handled recovery', async () => {
+  const { loadRouteWithRecovery, RouteImportTimeout, ROUTE_IMPORT_TIMEOUT_MS } = await import('./routeImportRecovery');
+  const { reportPageIssue } = await import('./siteIssueReporter');
+  const result = loadRouteWithRecovery(() => new Promise(() => {}), new AbortController().signal, undefined, async () => {});
+  const caught = result.catch(error => error);
+  await vi.advanceTimersByTimeAsync(3 * ROUTE_IMPORT_TIMEOUT_MS + 1000);
+  const error = await caught;
+  expect(error).toBeInstanceOf(RouteImportTimeout);
+  reportPageIssue('page_error', error);
+  await vi.advanceTimersByTimeAsync(1);
+  const sent = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+  expect(sent.details).toMatchObject({ errorName: 'RouteImportTimeout', phase: 'route_import', stage: 'import',
+    attempt: 2, timeoutMs: 20_000, recovery: 'route_retry', recoveryAttempted: true });
+  expect(sent.details.durationMs).toBeGreaterThanOrEqual(0);
+  expect(sent.kind).toBe('page_error');
+});

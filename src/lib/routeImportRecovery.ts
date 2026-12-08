@@ -4,7 +4,12 @@ export const ROUTE_IMPORT_ATTEMPTS = 3;
 export const ROUTE_IMPORT_TIMEOUT_MS = 20_000;
 
 export class RouteImportTimeout extends Error {
-  constructor() { super('The page connection timed out.'); this.name = 'RouteImportTimeout'; }
+  constructor(
+    readonly attempt = 0,
+    readonly timeoutMs = ROUTE_IMPORT_TIMEOUT_MS,
+    readonly durationMs = timeoutMs,
+    readonly stage: 'import' | 'retry_backoff' = 'import',
+  ) { super('The page connection timed out.'); this.name = 'RouteImportTimeout'; }
 }
 
 export const isRecoverableRouteFailure = (error: unknown): boolean =>
@@ -12,8 +17,9 @@ export const isRecoverableRouteFailure = (error: unknown): boolean =>
 
 function aborted(): DOMException { return new DOMException('Route was left', 'AbortError'); }
 
-function bounded<T>(work: Promise<T>, milliseconds: number, signal: AbortSignal): Promise<T> {
+function bounded<T>(work: Promise<T>, milliseconds: number, signal: AbortSignal, attempt: number, stage: 'import' | 'retry_backoff' = 'import'): Promise<T> {
   return new Promise((resolve, reject) => {
+    const startedAt = performance.now();
     const cancel = () => finish(() => reject(aborted()));
     let settled = false;
     const finish = (complete: () => void) => {
@@ -23,7 +29,13 @@ function bounded<T>(work: Promise<T>, milliseconds: number, signal: AbortSignal)
       signal.removeEventListener('abort', cancel);
       complete();
     };
-    const timer = setTimeout(() => finish(() => reject(new RouteImportTimeout())), milliseconds);
+    const timer = setTimeout(() => finish(() => {
+      const error = new RouteImportTimeout(attempt, milliseconds, Math.max(0, performance.now() - startedAt), stage);
+      // A locally generated deadline is handled by the same route recovery
+      // path as a failed chunk. Preserve that fact in the issue diagnostics.
+      handleChunkFailureLocally(error);
+      reject(error);
+    }), milliseconds);
     signal.addEventListener('abort', cancel, { once: true });
     work.then(value => finish(() => resolve(value)), error => finish(() => reject(error)));
     if (signal.aborted) cancel();
@@ -50,13 +62,13 @@ export async function loadRouteWithRecovery<T>(
         if (isChunkLoadFailure(error)) handleChunkFailureLocally(error);
         throw error;
       });
-      return await bounded(work, ROUTE_IMPORT_TIMEOUT_MS, signal);
+      return await bounded(work, ROUTE_IMPORT_TIMEOUT_MS, signal, attempt);
     } catch (error) {
       if (signal.aborted) throw aborted();
       if (!isRecoverableRouteFailure(error) || attempt === ROUTE_IMPORT_ATTEMPTS - 1) throw error;
       // A short backoff avoids hammering a weak connection. Refresh only
       // observed build assets before importing again (no blob/eval rewriting).
-      await bounded(new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1))), 2000, signal);
+      await bounded(new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1))), 2000, signal, attempt, 'retry_backoff');
       await refresh(signal);
     }
   }

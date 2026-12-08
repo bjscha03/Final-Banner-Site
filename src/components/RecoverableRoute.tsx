@@ -16,16 +16,26 @@ export function recoverableRoute(load: () => Promise<RouteModule>) {
 
     useEffect(() => {
       const controller = new AbortController();
+      let ready = false;
       setState({ attempt: 0 });
-      void loadRouteWithRecovery(load, controller.signal, attempt => {
-        if (!controller.signal.aborted) setState({ attempt });
-        if (attempt) recordIssueAction('route_import_retry');
-      }).then(module => {
-        if (!controller.signal.aborted) {
+      // A deadline stops our wait, not the browser's native import. Observe
+      // each original promise so a slow successful download can still open
+      // the designer, even after the timeout/retry UI has appeared.
+      const trackedLoad = async () => {
+        const module = await load();
+        if (!controller.signal.aborted && !ready) {
+          ready = true;
           recordIssueAction('route_import_ready');
           setState({ page: module.default, attempt: 0 });
+          // Cancel remaining retry timers/refreshes, not the loaded module.
+          controller.abort();
         }
-      }, error => {
+        return module;
+      };
+      void loadRouteWithRecovery(trackedLoad, controller.signal, attempt => {
+        if (!controller.signal.aborted) setState({ attempt });
+        if (attempt) recordIssueAction('route_import_retry');
+      }).catch(error => {
         if (controller.signal.aborted) return;
         recordIssueAction('route_import_unavailable');
         // A load failure is recoverable UI, not an uncaught page crash. Keep
