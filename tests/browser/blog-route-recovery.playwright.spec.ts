@@ -74,7 +74,9 @@ for (const asset of ['BlogPostPage', 'posts']) {
     await expect(article(page)).toBeVisible();
     expect(evidence.navigations).toHaveLength(2);
     expect(evidence.errors).toEqual([]);
-    await page.screenshot({ path: test.info().outputPath(`article-${asset}-recovered.png`), fullPage: true });
+    // Long articles exceed WebKit's full-page image dimension limit on an
+    // iPhone. Capture the recovered viewport after all behavior assertions.
+    await page.screenshot({ path: test.info().outputPath(`article-${asset}-recovered.png`) });
   });
 }
 
