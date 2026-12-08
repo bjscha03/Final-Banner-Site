@@ -10,6 +10,7 @@ import AnalyticsController from "@/components/AnalyticsController";
 import RouteRobotsPolicy from "@/components/RouteRobotsPolicy";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { recoverableRoute } from "@/components/RecoverableRoute";
+import { recoverableArticleRoute } from "@/components/RecoverableArticleRoute";
 import PromoBanner from "@/components/PromoBanner";
 import Layout from "@/components/Layout";
 // DISABLED: Popup promo flow replaced with static NEW20 code in PromoBanner
@@ -63,7 +64,7 @@ const SpecialtyProductPage = lazy(() => import("./pages/SpecialtyProductPage"));
 
 // Blog pages - lazy load
 const Blog = lazy(() => import("./pages/Blog"));
-const BlogPostPage = lazy(() => import("./pages/BlogPostPage"));
+const BlogPostPage = recoverableArticleRoute(() => import("./pages/BlogPostPage"));
 const BlogTagPage = lazy(() => import("./pages/BlogTagPage"));
 
 // Category/SEO pages - lazy load
