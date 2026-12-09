@@ -4,17 +4,9 @@
   Cache-Control: public, max-age=0, must-revalidate
   X-Content-Type-Options: nosniff
 
-# Ensure correct MIME types for assets
+# Vite appends cache rules for each emitted JS and CSS file to the published copy.
 /assets/*
   Access-Control-Allow-Origin: *
-
-/assets/*.css
-  Content-Type: text/css
-  Cache-Control: public, max-age=31536000, immutable
-
-/assets/*.js
-  Content-Type: application/javascript
-  Cache-Control: public, max-age=31536000, immutable
 
 /assets/*.woff2
   Content-Type: font/woff2

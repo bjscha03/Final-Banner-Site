@@ -177,6 +177,12 @@ assert(!/modulepreload[^>]+(?:pdf|pdfjs|pdfkit)/i.test(shell), 'PDF code must no
 // A route must never depend on a second CSS request before its JS can run.
 // Check the emitted artifact, not just the Vite configuration flag.
 const builtAssets = await readdir(path.join(distDir, 'assets'));
+const headers = await readFile(path.join(distDir, '_headers'), 'utf8');
+const chunkPaths = builtAssets.filter(name => /\.(js|css)$/.test(name)).map(name => `/assets/${name}`).sort();
+const immutableChunks = [...headers.matchAll(/^(\/assets\/[^\n]+\.(?:js|css))\n  Cache-Control: public, max-age=31536000, immutable$/gm)]
+  .map(match => match[1]).sort();
+assert(chunkPaths.length > 0 && JSON.stringify(immutableChunks) === JSON.stringify(chunkPaths),
+  'Immutable JS/CSS header rules must match the exact files in dist/assets.');
 const stylesheets = builtAssets.filter(name => name.endsWith('.css'));
 assert(stylesheets.length === 1, 'Expected one document stylesheet; route CSS must not be loaded asynchronously.');
 const stylePath = `/assets/${stylesheets[0]}`;

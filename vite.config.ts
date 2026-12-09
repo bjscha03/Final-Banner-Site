@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
+import { readFileSync, writeFileSync } from "node:fs";
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 
 // NOTE: A deferCssPlugin (media="print" + onload="this.media='all'") was
@@ -34,6 +35,20 @@ export default defineConfig(({ mode }) => ({
       apply: 'build',
       generateBundle() {
         this.emitFile({ type: 'asset', fileName: 'asset-release.json', source: JSON.stringify({ release: assetRelease }) });
+      },
+    },
+    {
+      name: 'published-chunk-cache-headers',
+      apply: 'build',
+      // CSS is emitted late in generateBundle. Build the rules from the final output.
+      writeBundle({ dir }, bundle) {
+        if (!dir) throw new Error('Expected a directory for the published asset bundle.');
+        const baseHeaders = readFileSync(path.join(__dirname, 'public/_headers'), 'utf8');
+        const chunks = Object.keys(bundle).filter(file => /^assets\/.+\.(js|css)$/.test(file)).sort();
+        const rules = chunks.map(file =>
+          `/${file}\n  Cache-Control: public, max-age=31536000, immutable`
+        );
+        writeFileSync(path.join(dir, '_headers'), [baseHeaders.trimEnd(), ...rules].join('\n\n') + '\n');
       },
     },
     mode !== 'test' && nodePolyfills({
