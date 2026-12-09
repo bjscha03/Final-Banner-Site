@@ -171,6 +171,16 @@ installPayPalCaptureResponseGuard();
 // root-level spinner forever.
 installSiteIssueMonitoring();
 installChunkRecovery();
+// Install the root-scoped worker only for the BOF deploy-pinned asset build.
+// Private browsers can deny registration; the document still has its fallback.
+const hasPinnedAssets = /^https:\/\/[0-9a-f]{24}--bannersonthefly\.netlify\.app\/?$/.test(import.meta.env.BASE_URL);
+if (import.meta.env.PROD && hasPinnedAssets && window.isSecureContext) {
+  void (async () => {
+    try {
+      await navigator.serviceWorker?.register('/bof-asset-retry.js', { updateViaCache: 'none' });
+    } catch { /* Registration is optional for the storefront. */ }
+  })();
+}
 establishPreviewAdminSession();
 
 const RootComponent = shouldRequirePreviewGate() ? PreviewAccessGate : App;

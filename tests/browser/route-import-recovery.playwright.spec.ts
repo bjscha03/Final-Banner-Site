@@ -1,5 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { CHECKOUT_ITEM } from './checkoutHarness';
+
+// Exercise document-level recovery when a page is not controlled. Playwright's
+// API and marker interception also requires this in WebKit. The real worker and
+// its network retries are exercised in deploy-asset-retry.browser.mjs.
+test.use({ serviceWorkers: 'block' });
 
 const baseline = process.env.ROUTE_QA_BASELINE === '1';
 const orderId = '00000000-0000-4000-8000-000000000726';
@@ -30,6 +36,73 @@ async function setup(page: Page) {
 
 const upload = (page: Page) => page.getByLabel(/^Upload (?:your )?artwork$/i).first();
 const retry = (page: Page) => page.getByRole('button', { name: 'Reload page and try again', exact: true });
+
+test('a failed speculative import on direct designer entry leaves recovery with the mounted route', async ({ page, context, baseURL }) => {
+  test.skip(baseline, 'The legacy build does not handle the failure inside the designer');
+  const id = randomUUID();
+  await context.addCookies([{ name: 'bof_issue_qa_case', value: id, url: baseURL! }]);
+  await page.request.get(`/__issue_qa/failure/${id}?mode=persistent&asset=Design`);
+  await page.route('**/.netlify/functions/**', route => route.fulfill({ json: { ok: true, cartData: [] } }));
+  let documents = 0;
+  page.on('request', request => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents++;
+  });
+  const path = '/design?campaign=direct#artwork';
+  await page.goto(path, { waitUntil: 'commit' });
+  await expect(retry(page)).toBeVisible();
+  const status = await (await page.request.get(`/__issue_qa/status/${id}`)).json();
+  expect(status.failed).toBeGreaterThan(0);
+  await expect(page).toHaveURL(new URL(path, baseURL).href);
+  expect(documents).toBe(1);
+  expect(await page.evaluate(() => sessionStorage.getItem('botf_chunk_recovery_at'))).toBeNull();
+});
+
+test('a published release advances an exhausted designer page once and preserves its cart and URL', async ({ page, context, baseURL }) => {
+  test.skip(baseline, 'The unchanged legacy build has no release marker');
+  const marker = new URL('/asset-release.json', baseURL).href;
+  const deployed = await page.request.get(marker);
+  expect(deployed.ok()).toBe(true);
+  const { release } = await deployed.json();
+  expect(release).toMatch(/^(?:[a-f0-9]{24}|[a-f0-9]{40})$/i);
+  const published = release === 'b'.repeat(24) ? 'c'.repeat(24) : 'b'.repeat(24);
+  let markerReads = 0;
+  await context.route(marker, route => {
+    markerReads++;
+    return route.fulfill({ json: { release: published }, headers: { 'cache-control': 'no-store' } });
+  });
+
+  const evidence = await setup(page);
+  await navigateToBanner(page, '/terms');
+  await expect(page.getByRole('heading', { name: 'Terms and Conditions', exact: true })).toBeVisible();
+  expect(markerReads).toBe(0);
+  expect(evidence.navigations).toHaveLength(1);
+  // Seed once on the original document so a lost cart cannot be recreated on reload.
+  await page.evaluate(item => {
+    localStorage.setItem('cart-storage', JSON.stringify({ state: { items: [item], _cartOwnerId: null }, version: 0 }));
+  }, CHECKOUT_ITEM);
+  const id = randomUUID();
+  await context.addCookies([{ name: 'bof_issue_qa_case', value: id, url: baseURL! }]);
+  await page.request.get(`/__issue_qa/failure/${id}?mode=persistent&asset=Design`);
+  await navigateToBanner(page, '/design?campaign=retained#artwork');
+  await expect(page).toHaveURL(/_botf_refresh=/);
+  // The harness intentionally keeps serving the old shell and broken chunk
+  // after refresh. Even this mismatched second document must stop and offer retry.
+  await expect(retry(page)).toBeVisible();
+  expect(markerReads).toBeGreaterThan(0);
+  // Allow the second document's bounded (2.5s) marker check to finish before
+  // asserting that its retry screen stayed put and no reload loop started.
+  await page.waitForTimeout(3_000);
+  await expect(retry(page)).toBeVisible();
+  expect(evidence.navigations).toHaveLength(2);
+  const destination = new URL(page.url());
+  expect(destination.pathname).toBe('/design');
+  expect(destination.searchParams.get('campaign')).toBe('retained');
+  expect(destination.hash).toBe('#artwork');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('cart-storage')!).state.items))
+    .toEqual([expect.objectContaining({ id: CHECKOUT_ITEM.id, quantity: CHECKOUT_ITEM.quantity })]);
+  expect(await page.evaluate(() => sessionStorage.getItem('route-recovery-saved-design'))).toBe('unchanged');
+  expect(evidence.errors).toEqual([]);
+});
 
 async function completeRecovery(page: Page, navigations: string[]) {
   await expect(upload(page).or(retry(page))).toBeVisible();

@@ -373,8 +373,9 @@
 # never be rewritten to index.html with JavaScript cache headers.
 [[redirects]]
   from = "/assets/*"
-  to = "/404.html"
-  status = 404
+  to = "/.netlify/functions/missing-build-asset"
+  status = 200
+  force = false
 
 # Checkout includes the cart review. Keep direct cart links out of the 404 page.
 [[redirects]]
@@ -452,6 +453,16 @@
   for = "/*.woff2"
   [headers.values]
   Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/asset-release.json"
+  [headers.values]
+  Cache-Control = "no-store"
+
+[[headers]]
+  for = "/bof-asset-retry.js"
+  [headers.values]
+  Cache-Control = "no-cache, must-revalidate"
 
 # HTML - revalidate documents; only hashed assets are immutable
 [[headers]]

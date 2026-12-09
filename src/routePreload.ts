@@ -1,4 +1,4 @@
-import { attemptChunkRecovery, installChunkRecovery, isChunkLoadFailure } from './lib/chunkRecovery';
+import { handleChunkFailureLocally, installChunkRecovery, isChunkLoadFailure } from './lib/chunkRecovery';
 
 // Start the active configurator download in parallel with the application
 // bootstrap. React.lazy will reuse the browser's module cache when it renders
@@ -8,8 +8,8 @@ const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
 // import failures and install recovery first, including failed CSS preloads.
 installChunkRecovery();
 const recoverPreload = (error: unknown) => {
-  if (isChunkLoadFailure(error)) attemptChunkRecovery();
-  // React's real route import still reports persistent failures via its boundary.
+  if (isChunkLoadFailure(error)) handleChunkFailureLocally(error);
+  // The mounted route owns retries. An optional warm-up must never navigate.
 };
 
 if (pathname === '/google-ads-banner' || pathname === '/fall-festival-banners' || pathname === '/halloween-banner') {

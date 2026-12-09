@@ -10,19 +10,32 @@ import { nodePolyfills } from 'vite-plugin-node-polyfills';
 // Standard blocking CSS from Netlify's CDN loads in <100 ms, so the perf
 // trade-off wasn't worth the reliability risk.
 
+// A deploy ID distinguishes even two publishes of the same commit.
+const assetRelease = process.env.DEPLOY_ID || process.env.COMMIT_REF || '';
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   // Keep lazy JS/CSS tied to the document's atomic deploy. The custom domain
   // switches releases immediately; the deploy permalink keeps the old files
   // available to customers already designing or checking out.
   base: mode === 'test' ? '/' : process.env.DEPLOY_URL || '/',
-  define: { 'import.meta.env.VITE_COMMIT_REF': JSON.stringify(process.env.COMMIT_REF || process.env.VITE_COMMIT_REF || 'unknown') },
+  define: {
+    'import.meta.env.VITE_COMMIT_REF': JSON.stringify(process.env.COMMIT_REF || process.env.VITE_COMMIT_REF || 'unknown'),
+    'import.meta.env.VITE_ASSET_RELEASE': JSON.stringify(assetRelease),
+  },
   server: {
     host: "::",
     port: 8080,
   },
   plugins: [
     react(),
+    {
+      name: 'asset-release-marker',
+      apply: 'build',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'asset-release.json', source: JSON.stringify({ release: assetRelease }) });
+      },
+    },
     mode !== 'test' && nodePolyfills({
       globals: {
         Buffer: true,

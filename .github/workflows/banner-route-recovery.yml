@@ -3,6 +3,17 @@ on:
   pull_request:
     paths:
       - 'src/App.tsx'
+      - 'src/main.tsx'
+      - 'src/routePreload.ts'
+      - 'src/lib/assetRelease*'
+      - 'public/bof-asset-retry.js'
+      - 'public/_headers'
+      - 'public/_redirects'
+      - 'netlify.toml'
+      - 'netlify/functions/missing-build-asset.mjs'
+      - 'vite.config.ts'
+      - 'tests/unit/asset-retry.test.mjs'
+      - 'tests/browser/deploy-asset-retry.browser.mjs'
       - 'src/components/RecoverableRoute*'
       - 'src/components/RecoverableArticleRoute*'
       - 'src/lib/routeImportRecovery*'
@@ -89,8 +100,14 @@ jobs:
           BLOG_QA_BASELINE: '1'
         run: npx playwright test --config=playwright.blog-routes.config.ts
       - name: Verify retry limits, cancellation, diagnostics and legacy recovery
-        run: npx vitest run src/lib/routeImportRecovery.test.ts src/lib/chunkRecovery.test.ts src/lib/siteIssueReporter.test.ts src/components/ErrorBoundary.test.tsx src/components/RecoverableArticleRoute.test.tsx src/lib/blog/compatibility.test.ts src/components/RecoverableRoute.test.tsx
+        run: npx vitest run src/lib/routeImportRecovery.test.ts src/lib/chunkRecovery.test.ts src/lib/siteIssueReporter.test.ts src/components/ErrorBoundary.test.tsx src/components/RecoverableArticleRoute.test.tsx src/lib/blog/compatibility.test.ts src/components/RecoverableRoute.test.tsx src/lib/assetRelease.test.ts
+      - name: Test asset transport across two releases
+        run: |
+          node --test tests/unit/asset-retry.test.mjs tests/browser/deploy-asset-retry.browser.mjs
+          ASSET_TEST_BROWSER=webkit node --test tests/browser/deploy-asset-retry.browser.mjs
       - name: Production build and checkout release gates
+        env:
+          COMMIT_REF: ${{ github.sha }}
         run: npm run build
       - name: Paid confirmation to banner navigation in Chromium and mobile WebKit
         run: npx playwright test --config=playwright.routes.config.ts
