@@ -212,9 +212,9 @@ async function secondRequest(sentAt = '2026-10-20T12:00:00Z') {
   return (await data.loadLatestSent(orderId)).sent_at;
 }
 
-test('final reminder at 72 hours includes one usable 30% code and optional Google review link in a single email', async () => {
+test('final reminder at seven days includes one usable 30% code and optional Google review link in a single email', async () => {
   const secondAt = await secondRequest();
-  const boundary = new Date(secondAt).getTime() + 72 * 60 * 60 * 1000;
+  const boundary = new Date(secondAt).getTime() + 7 * 24 * 60 * 60 * 1000;
   let calls = 0;
   const args = { action: 'final', confirmedPreviousSentAt: secondAt,
     sendEmail: async (payload) => {

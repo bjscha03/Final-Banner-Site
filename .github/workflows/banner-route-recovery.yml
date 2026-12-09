@@ -1,16 +1,20 @@
-name: Banner route import recovery
+name: Banner and blog route import recovery
 on:
   pull_request:
     paths:
       - 'src/App.tsx'
       - 'src/components/RecoverableRoute*'
+      - 'src/components/RecoverableArticleRoute*'
       - 'src/lib/routeImportRecovery*'
       - 'src/lib/chunkRecovery*'
       - 'src/lib/siteIssueReporter*'
       - 'src/lib/siteIssueSchema*'
       - 'tests/browser/route-import-recovery*'
+      - 'tests/browser/blog-route-recovery*'
+      - 'src/pages/BlogPostPage.tsx'
       - 'scripts/issue-browser-server.mjs'
       - 'playwright.routes.config.ts'
+      - 'playwright.blog-routes.config.ts'
       - '.github/workflows/banner-route-recovery.yml'
   workflow_dispatch:
 permissions:
@@ -59,9 +63,18 @@ jobs:
           git worktree add --detach ../route-baseline "$BASE_SHA"
           ln -s "$PWD/node_modules" ../route-baseline/node_modules
           cd ../route-baseline
+          legacy_routes=false
+          legacy_blog=false
           if ! grep -q 'recoverableRoute' src/App.tsx; then
-            npx vite build
+            legacy_routes=true
             echo 'legacy_routes=true' >> "$GITHUB_OUTPUT"
+          fi
+          if ! grep -q 'const BlogPostPage = recoverableArticleRoute' src/App.tsx; then
+            legacy_blog=true
+            echo 'legacy_blog=true' >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$legacy_routes" = true ] || [ "$legacy_blog" = true ]; then
+            npx vite build
           fi
       - name: Reproduce the forced reload on unchanged main
         if: steps.baseline.outputs.legacy_routes == 'true'
@@ -69,12 +82,20 @@ jobs:
           ROUTE_QA_DIST: ../route-baseline/dist
           ROUTE_QA_BASELINE: '1'
         run: npx playwright test --config=playwright.routes.config.ts
+      - name: Reproduce article reload and crash fallback on unchanged main
+        if: steps.baseline.outputs.legacy_blog == 'true'
+        env:
+          ROUTE_QA_DIST: ../route-baseline/dist
+          BLOG_QA_BASELINE: '1'
+        run: npx playwright test --config=playwright.blog-routes.config.ts
       - name: Verify retry limits, cancellation, diagnostics and legacy recovery
-        run: npx vitest run src/lib/routeImportRecovery.test.ts src/lib/chunkRecovery.test.ts src/lib/siteIssueReporter.test.ts src/components/ErrorBoundary.test.tsx src/components/RecoverableRoute.test.tsx
+        run: npx vitest run src/lib/routeImportRecovery.test.ts src/lib/chunkRecovery.test.ts src/lib/siteIssueReporter.test.ts src/components/ErrorBoundary.test.tsx src/components/RecoverableArticleRoute.test.tsx src/lib/blog/compatibility.test.ts src/components/RecoverableRoute.test.tsx
       - name: Production build and checkout release gates
         run: npm run build
       - name: Paid confirmation to banner navigation in Chromium and mobile WebKit
         run: npx playwright test --config=playwright.routes.config.ts
+      - name: Article entry and dependency failures in Chromium and mobile WebKit
+        run: npx playwright test --config=playwright.blog-routes.config.ts
       - name: Preserve recovery of other lazy routes
         run: npx playwright test --config=playwright.issues.config.ts --grep 'module failure'
       - uses: actions/upload-artifact@v4

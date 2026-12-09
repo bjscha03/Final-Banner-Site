@@ -51,8 +51,8 @@ describe('Admin review-request presentation rules', () => {
   });
 });
 
-it('final attempt uses exactly 72 hours and rejects missing or invalid second timestamps', () => {
-  expect(getFinalReviewAvailableAt('2026-10-23T12:00:00Z')).toBe(Date.parse('2026-10-26T12:00:00Z'));
+it('final attempt uses exactly seven days and rejects missing or invalid second timestamps', () => {
+  expect(getFinalReviewAvailableAt('2026-10-23T12:00:00Z')).toBe(Date.parse('2026-10-30T12:00:00Z'));
   expect(getFinalReviewAvailableAt(null)).toBe(null);
   expect(getFinalReviewAvailableAt('invalid')).toBe(null);
 });

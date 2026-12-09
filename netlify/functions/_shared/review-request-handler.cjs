@@ -10,7 +10,7 @@ const {
 } = require('./review-request-email.cjs');
 
 const { loadCustomerReviewState } = require('./review-customer-state.cjs');
-const FINAL_DELAY_MS = 3 * 24 * 60 * 60 * 1000;
+const { planReviewStep, REVIEW_DELAY_MS: FINAL_DELAY_MS } = require('./review-automation-plan.cjs');
 
 const headers = {
   'Content-Type': 'application/json',
@@ -55,7 +55,15 @@ function normalizeProviderError(error) {
 }
 
 function getProviderStatus(error) {
-  const value = Number(error?.statusCode ?? error?.status ?? error?.code);
+  // This installed Resend SDK returns {name,message}, not an HTTP status.
+  // Preserve known definitive rejections as failed history rows.
+  const statuses = { missing_required_field: 422, invalid_idempotency_key: 400,
+    invalid_idempotent_request: 409, concurrent_idempotent_requests: 409,
+    invalid_access: 422, invalid_parameter: 422, invalid_region: 422,
+    rate_limit_exceeded: 429, missing_api_key: 401, invalid_api_key: 403,
+    suspended_api_key: 403, invalid_from_address: 403, validation_error: 403,
+    not_found: 404, method_not_allowed: 405, application_error: 500, internal_server_error: 500 };
+  const value = Number(error?.statusCode ?? error?.status ?? error?.code ?? statuses[error?.name]);
   return Number.isFinite(value) ? value : null;
 }
 
@@ -109,7 +117,8 @@ async function ensureReviewRequestSchema(sql) {
       ADD COLUMN IF NOT EXISTS email_kind TEXT NOT NULL DEFAULT 'initial',
       ADD COLUMN IF NOT EXISTS offer_percentage INTEGER NOT NULL DEFAULT 25,
       ADD COLUMN IF NOT EXISTS email_payload JSONB,
-      ADD COLUMN IF NOT EXISTS provider_started_at TIMESTAMPTZ
+      ADD COLUMN IF NOT EXISTS provider_started_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS automation_run_id UUID
   `;
   await sql`
     CREATE TABLE IF NOT EXISTS review_coupon_rewards (
@@ -138,6 +147,15 @@ async function ensureReviewRequestSchema(sql) {
 
 function createDataAccess(sql) {
   return {
+    async loadHistory(orderId) {
+      return sql`SELECT * FROM review_request_history WHERE order_id = ${orderId} ORDER BY requested_at, id`;
+    },
+
+    async loadDeliveryItems(orderId) {
+      return sql`SELECT to_jsonb(oi)->>'product_type' AS product_type,
+        (to_jsonb(oi)->>'design_service_enabled')::boolean AS design_service_enabled
+        FROM order_items oi WHERE oi.order_id = ${orderId}`;
+    },
     async loadOrder(orderId) {
       const rows = await sql`
         SELECT o.*, p.email AS profile_email, p.full_name AS profile_full_name
@@ -148,7 +166,8 @@ function createDataAccess(sql) {
       `;
       if (!rows[0]) return null;
       const [customerState] = await loadCustomerReviewState(sql, [orderId]);
-      return { ...rows[0], ...customerState };
+      return { ...rows[0], ...customerState,
+        review_customer_completed: rows[0].review_customer_completed === true || customerState?.review_customer_completed === true };
     },
 
     async loadLatestSent(orderId) {
@@ -198,7 +217,20 @@ function createDataAccess(sql) {
       return rows[0];
     },
 
-    async beginAttempt({ orderId, customerEmail, adminIdentifier, action = 'initial', percentage = 25 }) {
+    async beginAttempt({ orderId, customerEmail, adminIdentifier, action = 'initial', percentage = 25, automationRunId = null }) {
+      if (automationRunId) {
+        // Automation never expires or resumes a sending attempt. The unique
+        // index also arbitrates with manual sends, followed by a locked recheck.
+        const rows = await sql`
+          INSERT INTO review_request_history
+            (order_id, customer_email, admin_identifier, status, email_kind, offer_percentage, automation_run_id)
+          SELECT ${orderId}, ${customerEmail}, 'automation', 'sending', ${action}, ${percentage}, ${automationRunId}
+          WHERE NOT EXISTS (SELECT 1 FROM review_request_history WHERE order_id = ${orderId}
+            AND (status = 'sending' OR (status = 'sent' AND email_kind = ${action})))
+          ON CONFLICT DO NOTHING RETURNING id, requested_at, email_payload, customer_email, offer_percentage
+        `;
+        return rows[0] || null;
+      }
       // Only legacy attempts without a persisted payload can be expired. New
       // deliveries with uncertain provider outcomes retain their idempotency key.
       await sql`
@@ -268,6 +300,13 @@ function createDataAccess(sql) {
       `;
     },
 
+    async noteUnconfirmedAttempt({ attemptId, failureReason }) {
+      // A timeout is not proof of rejection: keep the delivery lock/key so a
+      // later run cannot send a duplicate message that Resend already accepted.
+      await sql`UPDATE review_request_history SET failure_reason = ${failureReason}
+        WHERE id = ${attemptId} AND status = 'sending'`;
+    },
+
     async logEmailEvent({ orderId, customerEmail, status, providerMessageId, failureReason }) {
       try {
         await sql`
@@ -303,7 +342,7 @@ function createDataAccess(sql) {
 
 async function processReviewRequest({
   orderId, confirmedPreviousSentAt, adminIdentifier, data, sendEmail, emailConfig,
-  action = 'initial', reviewVerified = false, now = () => Date.now(),
+  action = 'initial', reviewVerified = false, now = () => Date.now(), automation = null,
 }) {
   if (!['initial', 'followup', 'final', 'coupon'].includes(action)) {
     throw new ReviewRequestError(400, 'INVALID_REVIEW_ACTION', 'Choose a valid review email action.');
@@ -315,6 +354,15 @@ async function processReviewRequest({
 
   let latestSent = await data.loadLatestSent(orderId);
   let coupon = await data.loadCoupon(orderId);
+  const validateAutomation = async (currentOrder, ignoreAttemptId = null) => {
+    if (!automation) return;
+    const plan = planReviewStep({ order: { ...currentOrder, items: await data.loadDeliveryItems(orderId) },
+      history: await data.loadHistory(orderId), coupon, now: automation.asOf, ignoreAttemptId });
+    if (plan.action !== action || plan.customerEmail !== eligibility.customerEmail) {
+      throw new ReviewRequestError(409, 'REVIEW_AUTOMATION_NOT_DUE', plan.reason || 'Review eligibility changed.');
+    }
+  };
+  await validateAutomation(order);
   const percentageFor = (latest) => ['followup', 'final'].includes(latest?.email_kind) ? 30 : 25;
   const followupAt = () => latestSent?.followup_sent_at || (latestSent?.email_kind === 'followup' ? latestSent.sent_at : null);
   const finalAt = () => latestSent?.final_sent_at || (latestSent?.email_kind === 'final' ? latestSent.sent_at : null);
@@ -351,7 +399,7 @@ async function processReviewRequest({
         throw new ReviewRequestError(409, 'REVIEW_FOLLOWUP_REQUIRED', 'Send the second review email before the final attempt.');
       }
       if (now() < followupMs + FINAL_DELAY_MS) {
-        throw new ReviewRequestError(409, 'REVIEW_FINAL_TOO_EARLY', 'The final attempt is available three days after the second review email.', {
+        throw new ReviewRequestError(409, 'REVIEW_FINAL_TOO_EARLY', 'The final attempt is available seven days after the second review email.', {
           availableAt: new Date(followupMs + FINAL_DELAY_MS).toISOString(),
         });
       }
@@ -377,19 +425,22 @@ async function processReviewRequest({
   if (action === 'coupon' && coupon?.sent_at) return resultFor(coupon.sent_at, null, true);
 
   const percentage = coupon ? Number(coupon.offer_percentage) : (['followup', 'final'].includes(action) ? 30 : percentageFor(latestSent));
-  const attempt = await data.beginAttempt({ orderId, customerEmail: eligibility.customerEmail, adminIdentifier, action, percentage });
+  const attempt = await data.beginAttempt({ orderId, customerEmail: eligibility.customerEmail, adminIdentifier, action, percentage,
+    automationRunId: automation?.runId || null });
   if (!attempt) {
     throw new ReviewRequestError(409, 'REVIEW_REQUEST_IN_PROGRESS', 'An email for this order is still being processed. Wait two minutes before retrying the same action. If the earlier attempt was over 23 hours ago, check delivery history before retrying.');
   }
 
   let payload;
   try {
-    const currentEligibility = getReviewRequestEligibility(await data.loadOrder(orderId) || {});
+    const currentOrder = await data.loadOrder(orderId) || {};
+    const currentEligibility = getReviewRequestEligibility(currentOrder);
     if (!currentEligibility.eligible) throw new ReviewRequestError(422, currentEligibility.code, currentEligibility.reason);
     // Recheck after taking the shared per-order delivery lock. A request that
     // started before another send completed must not duplicate or downgrade it.
     latestSent = await data.loadLatestSent(orderId);
     coupon = await data.loadCoupon(orderId);
+    await validateAutomation(currentOrder, attempt.id);
     validateState();
     if ((action === 'followup' && latestSent.email_kind === 'followup') || (action === 'final' && finalAt()) || (action === 'coupon' && coupon?.sent_at)) {
       await data.failAttempt({ attemptId: attempt.id, failureReason: 'Already delivered by another request' });
@@ -422,6 +473,7 @@ async function processReviewRequest({
     // payload/key for a safe retry instead of creating another delivery.
     const definitelyRejected = status >= 400 && status < 500 && ![408, 409].includes(status);
     if (definitelyRejected) await data.failAttempt({ attemptId: attempt.id, failureReason });
+    else if (automation) await data.noteUnconfirmedAttempt({ attemptId: attempt.id, failureReason });
     await data.logEmailEvent({ orderId, customerEmail: eligibility.customerEmail, status: 'error', failureReason });
     throw new ReviewRequestError(502, 'REVIEW_REQUEST_SEND_FAILED', definitelyRejected
       ? 'The email provider rejected the message. You can retry; any coupon will keep the same code.'
@@ -435,6 +487,10 @@ async function processReviewRequest({
     console.error('[review-request] accepted email audit pending', { orderId, attemptId: attempt.id, providerMessageId, error: normalizeProviderError(error) });
   }
   if (!completed?.sent_at) {
+    if (automation) {
+      try { await data.noteUnconfirmedAttempt({ attemptId: attempt.id, failureReason: 'Provider accepted the email; delivery audit needs verification.' }); }
+      catch { /* Preserve the original audit failure when the database is unavailable. */ }
+    }
     throw new ReviewRequestError(500, 'REVIEW_REQUEST_AUDIT_FAILED', 'The provider accepted the email, but history could not be saved. Wait two minutes, then retry the same action; the original message and coupon will be reused.');
   }
   if (coupon && (action === 'coupon' || (action === 'final' && payload.text.includes(coupon.code)))) {
@@ -525,6 +581,7 @@ const handler = async (event) => {
 
 module.exports = {
   handler,
+  processReviewRequest, createDataAccess, ensureReviewRequestSchema, getDbUrl, normalizeProviderError, sendReviewEmailWithRetry,
   _test: {
     ReviewRequestError,
     isValidOrderId,
