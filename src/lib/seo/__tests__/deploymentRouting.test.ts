@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import redirects from '../../../../public/_redirects?raw';
 import netlifyConfig from '../../../../netlify.toml?raw';
+import staticHeaders from '../../../../public/_headers?raw';
+import missingBuildAsset, { config } from '../../../../netlify/functions/missing-build-asset.mjs';
 
-const clientSources = import.meta.glob('../../../**/*.{ts,tsx,js,jsx}', {
+const clientSources = import.meta.glob([
+  '../../../**/*.{ts,tsx,js,jsx}',
+  '!../../../**/*.{test,spec}.{ts,tsx,js,jsx}',
+], {
   eager: true,
   query: '?raw',
   import: 'default',
@@ -14,19 +19,25 @@ const functionSources = import.meta.glob('../../../../netlify/functions/*.{mjs,c
 }) as Record<string, string>;
 
 describe('production deployment routing', () => {
-  it('returns a true failure for missing chunks before the SPA fallback', () => {
-    const spaFallback = redirects.indexOf('/*    /index.html   200');
-    const missingAssets = redirects.indexOf('/assets/*          /.netlify/functions/missing-build-asset   200');
+  it('routes missing assets to the function and lets the CDN serve existing files', () => {
+    expect(config.path).toContain('/assets/*');
+    expect(config.path).toContain('/.netlify/functions/missing-build-asset');
+    expect(config.preferStatic).toBe(true);
+    expect(redirects).not.toMatch(/^\/assets\/\*\s/m);
+    expect(netlifyConfig).not.toContain('from = "/assets/*"');
+    for (const source of [staticHeaders, netlifyConfig]) {
+      expect(source).not.toMatch(/\/assets\/\*\.(?:js|css)\b/);
+    }
+  });
 
-    expect(missingAssets).toBeGreaterThan(-1);
-    expect(spaFallback).toBeGreaterThan(-1);
-    expect(missingAssets).toBeLessThan(spaFallback);
-
-    const tomlSpaFallback = netlifyConfig.indexOf('from = "/*"');
-    const tomlMissingAssets = netlifyConfig.indexOf('from = "/assets/*"');
-    expect(tomlMissingAssets).toBeGreaterThan(-1);
-    expect(tomlSpaFallback).toBeGreaterThan(-1);
-    expect(tomlMissingAssets).toBeLessThan(tomlSpaFallback);
+  it.each(['GET', 'HEAD'])('returns an uncached plain-text 404 for a missing asset (%s)', async method => {
+    const response = missingBuildAsset(new Request('https://example.test/assets/Absent-12345678.js', { method }));
+    expect(response.status).toBe(404);
+    expect(response.headers.get('Content-Type')).toMatch(/^text\/plain\b/);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Netlify-CDN-Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(await response.text()).toBe(method === 'HEAD' ? '' : 'Build asset unavailable.\n');
   });
 
   it('ships an artifact for every statically referenced client function', () => {
