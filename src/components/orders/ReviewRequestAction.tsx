@@ -150,7 +150,7 @@ const ReviewRequestAction: React.FC<ReviewRequestActionProps> = ({ order, onSent
       <div id={`review-request-status-${order.id}`} className="mt-2 space-y-1 text-xs leading-5" aria-live="polite">
         {!eligibility.eligible && formattedLastSentAt && <p className="font-semibold text-slate-700">{eligibility.reason}</p>}
         {formattedLastSentAt ? <p className="font-medium text-indigo-900">Review request sent {formattedLastSentAt}</p>
-          : <p className="text-slate-700">{eligibility.eligible ? 'Initial offer: 25%. Send each email manually.' : eligibility.reason}</p>}
+          : <p className="text-slate-700">{eligibility.eligible ? 'Initial offer: 25%. Eligible reminders also run automatically each morning.' : eligibility.reason}</p>}
         {followupSentAt && <p className="text-indigo-900">30% follow-up: {formatReviewRequestSentAt(followupSentAt)}</p>}
         {finalSentAt && <p className="text-indigo-900">Final attempt: {formatReviewRequestSentAt(finalSentAt)}</p>}
         {followupSentAt && !finalStage && !couponCode && finalAvailableAt !== null && <p className="text-slate-600">Final attempt available {formatReviewRequestSentAt(new Date(finalAvailableAt).toISOString())}</p>}

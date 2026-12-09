@@ -59,7 +59,7 @@ export const formatReviewRequestSentAt = (value?: string | null): string => {
 
 export const getFinalReviewAvailableAt = (followupSentAt?: string | null): number | null => {
   const sentAt = new Date(followupSentAt || '').getTime();
-  return Number.isFinite(sentAt) ? sentAt + 3 * 24 * 60 * 60 * 1000 : null;
+  return Number.isFinite(sentAt) ? sentAt + 7 * 24 * 60 * 60 * 1000 : null;
 };
 
 export const shouldHideReviewRequests = (order: Order): boolean =>
