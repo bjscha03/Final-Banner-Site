@@ -60,3 +60,10 @@
 
 /google-ads-banner
   Cache-Control: no-cache, no-store, must-revalidate
+
+# Release checks and service-worker updates must see the current publish.
+/asset-release.json
+  Cache-Control: no-store
+
+/bof-asset-retry.js
+  Cache-Control: no-cache, must-revalidate

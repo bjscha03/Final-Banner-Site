@@ -16,7 +16,7 @@ const functionSources = import.meta.glob('../../../../netlify/functions/*.{mjs,c
 describe('production deployment routing', () => {
   it('returns a true failure for missing chunks before the SPA fallback', () => {
     const spaFallback = redirects.indexOf('/*    /index.html   200');
-    const missingAssets = redirects.indexOf('/assets/*          /404.html   404');
+    const missingAssets = redirects.indexOf('/assets/*          /.netlify/functions/missing-build-asset   200');
 
     expect(missingAssets).toBeGreaterThan(-1);
     expect(spaFallback).toBeGreaterThan(-1);

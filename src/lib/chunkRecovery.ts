@@ -117,7 +117,7 @@ export const isChunkRecoveryPending = (target: ManualRecoveryWindow = window): b
 
 /** Shared by Vite and React's boundary: caught lazy imports do not emit an
  * unhandledrejection. Preserve the URL/cart and bypass stale HTML on recovery. */
-export const attemptChunkRecovery = (target: ManualRecoveryWindow = window): boolean => {
+export const attemptChunkRecovery = (target: ManualRecoveryWindow = window, options: { newerReleaseVerified?: boolean } = {}): boolean => {
   if (isChunkRecoveryPending(target)) return true;
   const now = Date.now();
   const destination = new URL(target.location.href);
@@ -133,7 +133,9 @@ export const attemptChunkRecovery = (target: ManualRecoveryWindow = window): boo
   destination.searchParams.set('_botf_refresh', String(now));
   recoveringWindows.add(target);
   target.__botfRecoveryPending = true;
-  navigateAfterAssetRefresh(target, destination.toString());
+  // Refreshing bytes from the previous deploy cannot repair a verified release mismatch.
+  if (options.newerReleaseVerified) target.location.replace(destination.toString());
+  else navigateAfterAssetRefresh(target, destination.toString());
   return true;
 };
 

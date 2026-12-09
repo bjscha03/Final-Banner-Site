@@ -1,4 +1,5 @@
 import { handleChunkFailureLocally, isChunkLoadFailure, refreshFailedChunkAssets } from './chunkRecovery';
+import { recoverChangedRelease } from './assetRelease';
 
 export const ROUTE_IMPORT_ATTEMPTS = 3;
 export const ROUTE_IMPORT_TIMEOUT_MS = 20_000;
@@ -52,6 +53,7 @@ export async function loadRouteWithRecovery<T>(
   onAttempt: (attempt: number) => void = () => {},
   refresh: (signal: AbortSignal) => Promise<void> = signal => refreshFailedChunkAssets(window, signal),
 ): Promise<T> {
+  const routeUrl = typeof window === 'undefined' ? undefined : window.location.href;
   for (let attempt = 0; attempt < ROUTE_IMPORT_ATTEMPTS; attempt++) {
     if (signal.aborted) throw aborted();
     onAttempt(attempt);
@@ -65,7 +67,13 @@ export async function loadRouteWithRecovery<T>(
       return await bounded(work, ROUTE_IMPORT_TIMEOUT_MS, signal, attempt);
     } catch (error) {
       if (signal.aborted) throw aborted();
-      if (!isRecoverableRouteFailure(error) || attempt === ROUTE_IMPORT_ATTEMPTS - 1) throw error;
+      if (!isRecoverableRouteFailure(error)) throw error;
+      if (attempt === ROUTE_IMPORT_ATTEMPTS - 1) {
+        // A late *pending* import can still succeed. Only a rejected module
+        // graph warrants checking whether a different release can repair it.
+        if (routeUrl && isChunkLoadFailure(error)) void recoverChangedRelease(routeUrl, signal);
+        throw error;
+      }
       // A short backoff avoids hammering a weak connection. Refresh only
       // observed build assets before importing again (no blob/eval rewriting).
       await bounded(new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1))), 2000, signal, attempt, 'retry_backoff');
