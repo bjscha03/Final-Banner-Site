@@ -113,7 +113,7 @@ describe('card field readiness and submission', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(payButton().disabled).toBe(true);
     expect(host.textContent).toContain('We could not connect to the secure payment form');
-    expect(trackCheckoutDiagnostic).toHaveBeenCalledWith('payment_fields_load_failed', expect.objectContaining({ stage: 'card_ready_timeout' }), { attempt: 0, recoveryAttempted: false });
+    expect(trackCheckoutDiagnostic).toHaveBeenCalledWith('payment_fields_load_failed', expect.objectContaining({ stage: 'card_ready_timeout' }), { attempt: 0, recoveryAttempted: false, recovery: 'initial_failure' });
   });
 
   it('allows slow mobile fields to finish after the old eight-second deadline', async () => {
@@ -154,6 +154,60 @@ describe('card field readiness and submission', () => {
     await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={3392} disabled onSuccess={vi.fn()} onError={vi.fn()} />));
     const reload = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('Retry payment form'))!;
     expect(reload.disabled).toBe(true);
+  });
+
+  it('recovers fields while eligibility blocks Pay, without allowing a payment', async () => {
+    vi.useFakeTimers();
+    await renderSlowCard();
+    await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={3392}
+      disabled recoveryDisabled={false} onSuccess={vi.fn()} onError={vi.fn()} />));
+    await act(async () => mocks.paymentCallbacks.onLoadError());
+    const retry = () => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Retry payment form')!;
+    expect(retry().disabled).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(trackCheckoutDiagnostic).toHaveBeenCalledWith('payment_fields_retry', { provider: 'stripe', method: 'card', stage: 'automatic' });
+    // A second failure leaves a usable manual retry while Pay stays disabled.
+    await act(async () => mocks.paymentCallbacks.onLoadError());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await act(async () => retry().click());
+    expect(trackCheckoutDiagnostic).toHaveBeenCalledWith('payment_fields_retry', { provider: 'stripe', method: 'card', stage: 'manual' });
+    await act(async () => mocks.paymentCallbacks.onReady());
+    expect(payButton().disabled).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('#stripe-email')?.value).toBe('checkout-test@example.com');
+    await act(async () => payButton().click());
+    expect(mocks.elements.submit).not.toHaveBeenCalled();
+    expect(mocks.stripe.createConfirmationToken).not.toHaveBeenCalled();
+  });
+
+  it('blocks automatic and manual field recovery during a payment lock', async () => {
+    vi.useFakeTimers();
+    await renderSlowCard();
+    await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={3392}
+      disabled recoveryDisabled onSuccess={vi.fn()} onError={vi.fn()} />));
+    await act(async () => mocks.paymentCallbacks.onLoadError());
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const retry = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Retry payment form')!;
+    expect(retry.disabled).toBe(true);
+    await act(async () => retry.click());
+    expect(vi.mocked(trackCheckoutDiagnostic).mock.calls.filter(call => call[0] === 'payment_fields_retry')).toHaveLength(0);
+  });
+
+  it('does not remount active card validation even when field recovery is otherwise allowed', async () => {
+    vi.useFakeTimers();
+    await renderSlowCard();
+    await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={3392}
+      recoveryDisabled={false} onSuccess={vi.fn()} onError={vi.fn()} />));
+    await act(async () => mocks.paymentCallbacks.onReady());
+    let finish!: (value: any) => void;
+    mocks.elements.submit.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await act(async () => payButton().click());
+    await act(async () => mocks.paymentCallbacks.onLoadError());
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const retry = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Retry payment form')!;
+    expect(retry.disabled).toBe(true);
+    expect(vi.mocked(trackCheckoutDiagnostic).mock.calls.filter(call => call[0] === 'payment_fields_retry')).toHaveLength(0);
+    await act(async () => finish({error:{message:'Test validation completed'}}));
+    expect(mocks.stripe.createConfirmationToken).not.toHaveBeenCalled();
   });
 
   it('allows only one card validation while repeated clicks arrive, then releases a validation failure', async () => {

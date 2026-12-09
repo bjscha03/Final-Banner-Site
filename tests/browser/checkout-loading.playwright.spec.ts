@@ -66,6 +66,52 @@ test('a rejected Stripe SDK loads again automatically without an unhandled rejec
   expect(errors).toEqual([]); expect(writes).toEqual([]);
 });
 
+async function seedUnfinishedEmail(page: Page) {
+  await page.addInitScript(() => {
+    sessionStorage.setItem('bof-checkout-customer-v1', JSON.stringify({
+      version:1,updatedAt:Date.now(),customer:{email:'unfinished-email',street:'123 QA Street',shippingSame:true},
+    }));
+  });
+}
+
+test('SDK retry is independent of pending eligibility for an unfinished email', async ({page}) => {
+  const {writes, errors} = await setup(page);
+  await seedUnfinishedEmail(page);
+  let requests = 0;
+  await page.route('https://js.stripe.com/**', route => ++requests === 1
+    ? route.fulfill({status:503,contentType:'text/javascript',body:'Unavailable'})
+    : route.fulfill({contentType:'text/javascript',body:sdk()}));
+  await page.goto('/checkout');
+  await expect(page.getByTestId('first-order-eligibility')).toContainText('Checking');
+  await expect.poll(() => requests).toBe(2);
+  await expect(page.locator('.checkout-pay-button')).toHaveText(/^Pay \$/);
+  await expect(page.locator('.checkout-pay-button')).toBeDisabled();
+  await expect(page.locator('#stripe-email')).toHaveValue('unfinished-email');
+  expect(errors).toEqual([]); expect(writes).toEqual([]);
+});
+
+test('manual SDK retry stays usable while eligibility still blocks Pay', async ({page}) => {
+  const {writes, errors} = await setup(page);
+  await seedUnfinishedEmail(page);
+  let requests = 0, recover = false;
+  await page.route('https://js.stripe.com/**', route => {
+    requests++;
+    return route.fulfill({status:recover?200:503,contentType:'text/javascript',body:recover?sdk():'Unavailable'});
+  });
+  await page.goto('/checkout');
+  await expect.poll(() => requests).toBe(2);
+  const retry = page.getByRole('button',{name:'Retry payment form',exact:true});
+  await expect(retry).toBeEnabled();
+  await expect(page.locator('.checkout-pay-button')).toBeDisabled();
+  recover = true;
+  await retry.click();
+  await expect(page.locator('.checkout-pay-button')).toHaveText(/^Pay \$/);
+  await expect(page.locator('.checkout-pay-button')).toBeDisabled();
+  await expect(page.locator('#stripe-email')).toHaveValue('unfinished-email');
+  await expect(page.locator('#stripe-street')).toHaveValue('123 QA Street');
+  expect(requests).toBe(3); expect(errors).toEqual([]); expect(writes).toEqual([]);
+});
+
 test('persistent SDK failures stop after one automatic retry and a manual retry recovers the saved draft', async ({page}) => {
   const {writes, errors} = await setup(page);
   let requests = 0, recover = false;

@@ -1489,6 +1489,7 @@ const Checkout: React.FC = () => {
                         orderSummary={paymentOrderSummary}
                         publishableKey={stripeRuntime.publishableKey}
                         disabled={firstOrderOffer.checking || paymentSubmissionBlocked || checkoutLocked}
+                        recoveryDisabled={paymentSubmissionBlocked || checkoutLocked}
                         total={providerTotalCents}
                         onSuccess={handlePaymentSuccess}
                         onError={handlePaymentError}

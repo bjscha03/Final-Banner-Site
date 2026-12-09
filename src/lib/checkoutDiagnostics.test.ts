@@ -2,12 +2,27 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackCheckoutDiagnostic } from './checkoutDiagnostics';
 import { gtag } from './analytics';
 import { sendClarity } from './trackingRuntime';
+import { reportSiteIssue } from './siteIssueReporter';
 
 vi.mock('./analytics', () => ({ gtag: vi.fn() }));
 vi.mock('./trackingRuntime', () => ({ sendClarity: vi.fn() }));
+vi.mock('./siteIssueReporter', () => ({ reportSiteIssue: vi.fn(), recordIssueAction: vi.fn() }));
 beforeEach(() => vi.resetAllMocks());
 
 describe('checkout diagnostics', () => {
+  it('keeps initial failures distinct from failed retries without suppressing either report', () => {
+    trackCheckoutDiagnostic('payment_fields_load_failed', {provider:'stripe',method:'card',stage:'sdk_load_error',code:'stripe_script_load_failed'},
+      {attempt:0,recoveryAttempted:false,recovery:'initial_failure',errorMessage:'private raw message'});
+    expect(reportSiteIssue).toHaveBeenLastCalledWith('checkout_load_error', {
+      provider:'stripe',method:'card',stage:'sdk_load_error',code:'stripe_script_load_failed',
+      attempt:0,recoveryAttempted:false,recovery:'initial_failure',
+    });
+    trackCheckoutDiagnostic('payment_fields_load_failed', {provider:'stripe',method:'card',stage:'sdk_load_error'},
+      {attempt:1,recoveryAttempted:true,recovery:'retry_failed'});
+    expect(reportSiteIssue).toHaveBeenLastCalledWith('checkout_load_error', expect.objectContaining({attempt:1,recoveryAttempted:true,recovery:'retry_failed'}));
+    expect(reportSiteIssue).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(vi.mocked(reportSiteIssue).mock.calls)).not.toContain('private raw message');
+  });
   it('sends field names and safe error codes without customer details', () => {
     trackCheckoutDiagnostic('validation_blocked', {
       provider: 'stripe', method: 'card', field: 'email',
