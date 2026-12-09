@@ -52,7 +52,7 @@ export function issueDetails(input: unknown): SiteIssue['details'] {
     if (typeof value === 'string' && /^[A-Za-z0-9_.<>+/-]{1,100}$/.test(value)) result[key] = value;
     if (['status', 'initialStatus'].includes(key) && typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 599) result[key] = value;
   }
-  for (const key of ['durationMs', 'line', 'column', 'attempt', 'chunkIndex', 'chunkCount', 'expectedTotalCents', 'serverTotalCents', 'viewportWidth', 'viewportHeight', 'assetCount']) {
+  for (const key of ['durationMs', 'timeoutMs', 'line', 'column', 'attempt', 'chunkIndex', 'chunkCount', 'expectedTotalCents', 'serverTotalCents', 'viewportWidth', 'viewportHeight', 'assetCount']) {
     const value = values[key];
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 86_400_000) result[key] = Math.round(value);
   }
