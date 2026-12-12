@@ -2,6 +2,7 @@ name: Banner and blog route import recovery
 on:
   pull_request:
     paths:
+      - 'index.html'
       - 'src/App.tsx'
       - 'src/main.tsx'
       - 'src/routePreload.ts'
