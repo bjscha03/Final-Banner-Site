@@ -44,6 +44,35 @@
       })();
     </script>
 
+    <!-- Start the asset worker alongside the entry download. A cold visit can
+         otherwise import a route before the worker can retry its requests. -->
+    <script id="botf-asset-retry">
+      (() => {
+        if (!window.isSecureContext || !/^https:\/\/[0-9a-f]{24}--bannersonthefly\.netlify\.app\/?$/.test('%BASE_URL%')) return;
+        try {
+          const workers = navigator.serviceWorker;
+          if (!workers) return;
+          const registration = workers.register('/bof-asset-retry.js', { updateViaCache: 'none' });
+          if (workers.controller) {
+            registration.catch(() => {});
+            return;
+          }
+          // Registration can finish before clients.claim(). Give first control
+          // at most 500 ms from the head, overlapping the initial JS download.
+          window.__botfAssetRetryReady = new Promise(resolve => {
+            const finish = () => {
+              clearTimeout(deadline);
+              workers.removeEventListener('controllerchange', finish);
+              resolve();
+            };
+            const deadline = setTimeout(finish, 500);
+            workers.addEventListener('controllerchange', finish);
+            registration.catch(finish);
+          });
+        } catch { /* Restricted browsers continue with in-page recovery. */ }
+      })();
+    </script>
+
     <!-- Preconnect hints - MUST be first after meta tags -->
     <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

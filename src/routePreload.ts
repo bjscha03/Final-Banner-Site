@@ -12,8 +12,16 @@ const recoverPreload = (error: unknown) => {
   // The mounted route owns retries. An optional warm-up must never navigate.
 };
 
-if (pathname === '/google-ads-banner' || pathname === '/fall-festival-banners' || pathname === '/halloween-banner') {
-  void import('./pages/GoogleAdsBanner').catch(recoverPreload);
-} else if (pathname === '/design') {
-  void import('./pages/Design').catch(recoverPreload);
+async function preloadConfigurator() {
+  // A speculative import could otherwise cache a rejection before the
+  // mounted route gets a chance to use the worker.
+  if (window.__botfAssetRetryReady) await window.__botfAssetRetryReady;
+  if (pathname !== (window.location.pathname.replace(/\/+$/, '') || '/')) return;
+  if (pathname === '/google-ads-banner' || pathname === '/fall-festival-banners' || pathname === '/halloween-banner') {
+    await import('./pages/GoogleAdsBanner');
+  } else if (pathname === '/design') {
+    await import('./pages/Design');
+  }
 }
+
+void preloadConfigurator().catch(recoverPreload);

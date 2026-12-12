@@ -23,7 +23,10 @@ describe('production deployment routing', () => {
     expect(config.path).toContain('/assets/*');
     expect(config.path).toContain('/.netlify/functions/missing-build-asset');
     expect(config.preferStatic).toBe(true);
-    expect(redirects).not.toMatch(/^\/assets\/\*\s/m);
+    const rules = redirects.split('\n').map(line => line.trim().replace(/\s+/g, ' '));
+    const assetRules = rules.filter(rule => rule.startsWith('/assets/* '));
+    expect(assetRules).toEqual(['/assets/* /.netlify/functions/missing-build-asset 200']);
+    expect(rules.indexOf(assetRules[0])).toBeLessThan(rules.indexOf('/* /index.html 200'));
     expect(netlifyConfig).not.toContain('from = "/assets/*"');
     for (const source of [staticHeaders, netlifyConfig]) {
       expect(source).not.toMatch(/\/assets\/\*\.(?:js|css)\b/);
