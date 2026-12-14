@@ -41,6 +41,7 @@ export function uuid(v) {
 }
 export function prospect(input) {
   const p = {
+    outreach_campaign: input.outreach_campaign === undefined || input.outreach_campaign === null || input.outreach_campaign === '' ? null : text(input.outreach_campaign, "Outreach campaign", 80),
     name: text(input.name, "Company name", 200),
     segment: text(input.segment, "Segment", 100),
     website: url(input.website, "Company website"),
@@ -59,6 +60,7 @@ export function prospect(input) {
   if (p.location_count !== null && (!Number.isInteger(p.location_count) || p.location_count < 1))
     fail("Location count must be positive");
   if (!isEndBuyer(p)) fail("Supplier and print vendor prospects are excluded");
+  if(p.outreach_campaign && (p.outreach_campaign!=='schools-2027' || p.segment.toLowerCase()!=='education'))fail('Schools campaign imports require outreach_campaign=schools-2027 and segment=Education.');
   return p;
 }
 export function opportunity(input) {

@@ -1,3 +1,4 @@
+import {schoolIntroductionsEnabled,contactCampaignAllowed} from './schools-policy.mjs';
 import {replenishQualifiedIntroductions} from './qualified-intro-supply.mjs';
 import {discover} from './discovery.mjs';
 import {emailDailyReport} from './report-email.mjs';
@@ -32,6 +33,8 @@ export async function runWorker(env=process.env,options={}){
    options={...options,now:new Date(options.testNow)};summary.testClock=options.now.toISOString();
   }
   summary.gmailTest=options.gmailTest===true;
+  const [initialSettings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+  if(initialSettings?.paused){summary.status='paused';summary.controls=controlsSnapshot(initialSettings);summary.report=await report(sql);return summary;}
   const [box]=await sql`SELECT email,encrypted_refresh_token FROM daniel_sales.mailbox WHERE id=1`;
   if(box?.encrypted_refresh_token){
    try{
@@ -45,6 +48,8 @@ export async function runWorker(env=process.env,options={}){
    }catch(e){
     await sql`UPDATE daniel_sales.mailbox SET last_error='Mailbox sync failed; check Gmail connection',last_sync_at=now() WHERE id=1`;
     summary.gmailError='Mailbox sync failed';
+    summary.gmailDiagnostic={status:e.status || null,phase:e.phase || 'mailbox_sync',attempts:e.attempts || 1};
+    if(e.retryable===true){summary.status='sync_deferred';summary.health='needs_attention';return summary;}
     if(mode(env)==='live' || options.gmailTest)throw e;
    }
   }
@@ -61,7 +66,7 @@ export async function runWorker(env=process.env,options={}){
   if((mode(env)==='live' || options.gmailTest) && !token)throw Error('Live worker requires a connected mailbox');
   if((mode(env)==='live' || options.gmailTest) && !summary.inbox?.complete){summary.status='syncing';return summary;}
   // No production or controlled-test option authorizes prospect replies.
-  const effectiveSettings={...freshSettings,auto_reply:false,auto_prospect:options.gmailTest?options.discover===true:freshSettings.auto_prospect};
+  const effectiveSettings={...freshSettings,auto_reply:false,auto_prospect:options.gmailTest?options.discover===true:(freshSettings.auto_prospect || schoolIntroductionsEnabled(freshSettings))};
   summary.reconciliation=await reconcile(sql,env,token);
   if(!options.gmailTest) {
    try {summary.businessOfferRetries=await retryBusinessOfferDrafts(sql,effectiveSettings,env,{promoSql:options.promoSql});}
@@ -72,6 +77,7 @@ export async function runWorker(env=process.env,options={}){
    ? await sql`SELECT t.* FROM daniel_sales.tasks t JOIN daniel_sales.contacts c ON c.id=t.contact_id WHERE t.status='pending' AND t.due_at<=now() AND t.kind='followup' AND lower(c.email)=ANY(${testRecipients}::text[]) AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true} ORDER BY t.due_at LIMIT 3`
    : await sql`SELECT * FROM daniel_sales.tasks WHERE status='pending' AND due_at<=now() AND kind='followup' AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true} ORDER BY due_at LIMIT 3`;
   for(const t of tasks){
+   if(!await contactCampaignAllowed(sql,t.contact_id,effectiveSettings))continue;
    if(t.kind!=='followup' || effectiveSettings.auto_followup!==true || effectiveSettings.cold_outreach_paused)continue;
    const [c]=await sql`SELECT * FROM daniel_sales.contacts WHERE id=${t.contact_id}`;
    if(!c || c.suppressed_at || c.replied_at){await sql`UPDATE daniel_sales.tasks SET status='cancelled' WHERE id=${t.id}`;continue;}
@@ -114,7 +120,7 @@ export async function runWorker(env=process.env,options={}){
     if(failure.status==='needs_review')summary.draftHolds=(summary.draftHolds || 0)+1;
    }
   }
-  if(!effectiveSettings.cold_outreach_paused && ((!options.gmailTest && freshSettings.auto_prospect) || (options.gmailTest && options.discover))){
+  if(!effectiveSettings.cold_outreach_paused && ((!options.gmailTest && effectiveSettings.auto_prospect) || (options.gmailTest && options.discover))){
    try{summary.discovery=await discover(sql,env,effectiveSettings,options);}catch(e){summary.discoveryError=String(e.message).slice(0,500);summary.health='needs_attention';}
   }
   if(!options.gmailTest && effectiveSettings.auto_prospect && !effectiveSettings.cold_outreach_paused){
@@ -129,7 +135,7 @@ export async function runWorker(env=process.env,options={}){
   summary.status='completed';return summary;
  }catch(e){
   summary.status='failed';summary.error='Worker stopped safely; inspect connections and audit log';
-  await audit(sql,'daniel-worker','worker_failed','run',run.id,{error_type:e.status || 'runtime'});throw e;
+  await audit(sql,'daniel-worker','worker_failed','run',run.id,{error_type:e.status || 'runtime',phase:e.phase || (summary.gmailError?'mailbox_sync':'worker'),attempts:e.attempts || 1});throw e;
  }finally{
   await sql`UPDATE daniel_sales.runs SET status=${summary.status || 'completed'},completed_at=now(),summary=${JSON.stringify(summary)}::jsonb WHERE id=${run.id}`;
   await sql`DELETE FROM daniel_sales.worker_locks WHERE name='worker' AND owner=${owner}`;

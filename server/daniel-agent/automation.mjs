@@ -1,3 +1,4 @@
+import {contactCampaignAllowed} from './schools-policy.mjs';
 import { approvedOfferText } from './team-offer.mjs';
 import { routinePolicyText } from './policy.mjs';
 import { createHash } from 'node:crypto';
@@ -40,6 +41,7 @@ export function introductionEligible(message,knowledge,research,now=new Date(),e
 }
 export async function routeApproval(sql,message,settings,env=process.env,{followupReviewer=reviewFollowup,promoSql}={}) {
  if(!['draft','pending_approval'].includes(message.status))return {status:'not_reviewable'};
+ if(!await contactCampaignAllowed(sql,message.contact_id,settings))return {status:'campaign_scope_hold'};
  if(message.kind==='reply')return {status:'manual_reply_only'};
  if(!['intro','followup'].includes(message.kind))return {status:'policy_hold',reason:'invalid_message_kind'};
  // Existing legacy records are not opened, rewritten, approved or deleted.
@@ -105,7 +107,7 @@ export async function routeApproval(sql,message,settings,env=process.env,{follow
 
 export async function retryBusinessOfferDrafts(sql,settings,env,options={}) {
  if(options.gmailTest || settings.paused || settings.cold_outreach_paused)return {retried:0};
- const drafts=await sql`SELECT * FROM daniel_sales.messages WHERE status='draft' AND ((kind='intro' AND ${settings.auto_prospect===true}) OR (kind='followup' AND ${settings.auto_followup===true})) AND ai_metadata->>'outreach_offer_retry'='true' ORDER BY updated_at,id LIMIT 10`;
+ const drafts=await sql`SELECT * FROM daniel_sales.messages WHERE status='draft' AND ((kind='intro' AND ${settings.auto_prospect===true}) OR (kind='followup' AND ${settings.auto_followup===true})) AND ai_metadata->>'outreach_offer_retry'='true' AND (${settings.outreach_scope==='schools_only'}=false OR EXISTS (SELECT 1 FROM daniel_sales.contacts school_c JOIN daniel_sales.accounts school_a ON school_a.id=school_c.account_id WHERE school_c.id=messages.contact_id AND school_a.outreach_campaign='schools-2027' AND lower(btrim(school_a.segment))='education')) ORDER BY updated_at,id LIMIT 10`;
  for(const message of drafts) {
   try {
    const outcome=await routeApproval(sql,message,settings,env,options);

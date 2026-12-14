@@ -131,13 +131,17 @@ export async function discover(sql,env,settings,{gmailTest=false,now=new Date(),
     // same discovery_runs slot and daily cap, never increasing outreach pace.
     const slotNumber=Number(slot.split(':')[1]);
     const backlogSlot=slotNumber % 4 !== 3;
-    if(!gmailTest && backlogSlot){
-      const backlog=await revalidateBacklog(sql,env,run.id,{research,readPage,validate:validateEvidence,now});
+    if(!gmailTest && (backlogSlot || settings.outreach_scope==='schools_only')){
+      const backlog=await revalidateBacklog(sql,env,run.id,{research,readPage,validate:validateEvidence,now,settings});
       if(backlog){
         await sql`UPDATE daniel_sales.discovery_runs SET status=${backlog.status==='backlog_retry'?'failed':'completed'},
           completed_at=now(),evidence=${JSON.stringify(backlog)}::jsonb WHERE id=${run.id}`;
         return backlog;
       }
+    }
+    if(settings.outreach_scope==='schools_only'){
+      await sql`UPDATE daniel_sales.discovery_runs SET status='completed',completed_at=now() WHERE id=${run.id}`;
+      return {status:'no_imported_school_candidates'};
     }
     // Forward-looking discovery only. Never reopen, approve, delete or
     // supersede the existing pending backlog to make throughput look better.

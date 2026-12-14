@@ -1,3 +1,4 @@
+import {schoolCampaignAccount} from './schools-policy.mjs';
 import { neon } from '@neondatabase/serverless';
 import promotion from '../../netlify/functions/_shared/outreach-business-promotion.cjs';
 import { offerText as legacyOfferText } from './team-offer.mjs';
@@ -22,8 +23,10 @@ export function businessOfferBody(message, offer) {
 
 export async function prepareBusinessOffer(sql, message, {env=environment(),promoSql}={}) {
   if(!['intro','followup'].includes(message.kind)) return message;
-  const [contact]=await sql`SELECT c.id,c.account_id,a.name AS company FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${message.contact_id}`;
+  const [contact]=await sql`SELECT c.id,c.account_id,a.name AS company,a.segment,a.outreach_campaign FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${message.contact_id}`;
   if(!contact) throw Error('Business offer contact is missing');
+  const [settings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+  if(settings?.outreach_scope==='schools_only' && !schoolCampaignAccount(contact)) throw Object.assign(Error('Custom introduction codes are restricted to the schools campaign. Non-school offers remain shared-code/manual after a confirmed reply.'),{code:'SCHOOL_CAMPAIGN_REQUIRED'});
   let offer;
   try {
     if(!String(contact.company || '').toUpperCase().replace(/[^A-Z0-9]/g,'')) {

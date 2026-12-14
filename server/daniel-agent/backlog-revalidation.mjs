@@ -2,13 +2,14 @@ import {audit} from './store.mjs';
 
 // One existing researched account per already-reserved discovery slot.
 // No independent cadence, no new send path, and no override of qualification.
-export async function revalidateBacklog(sql,env,runId,{research,readPage,validate,now=new Date()}={}){
+export async function revalidateBacklog(sql,env,runId,{research,readPage,validate,now=new Date(),settings={}}={}){
  const [row]=await sql`SELECT o.id AS opportunity_id,a.id AS account_id,a.name,a.website,
  c.id AS contact_id,c.email,c.research
  FROM daniel_sales.opportunities o
  JOIN daniel_sales.accounts a ON a.id=o.account_id
  JOIN daniel_sales.contacts c ON c.account_id=a.id
- WHERE o.stage='researched' AND c.research->>'requires_revalidation'='true'
+ WHERE (${settings.outreach_scope==='schools_only'}=false OR (a.outreach_campaign='schools-2027' AND lower(btrim(a.segment))='education'))
+ AND o.stage='researched' AND c.research->>'requires_revalidation'='true'
  AND NOT EXISTS (SELECT 1 FROM daniel_sales.audit_events e
   WHERE e.entity_type='opportunity' AND e.entity_id=o.id::text
   AND (e.event_type IN ('backlog_revalidation_promoted','backlog_revalidation_rejected') OR (e.event_type='backlog_revalidation_retry' AND e.created_at>now()-interval '24 hours')))

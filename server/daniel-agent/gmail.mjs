@@ -29,12 +29,26 @@ export async function accessToken(env = process.env, sql) {
     throw Error("Gmail authorization needs attention (" + r.status + ")");
   return (await r.json()).access_token;
 }
-export async function gmailRequest(token, path, options = {}) {
-  const r = await fetch(endpoint + path, {
+export async function gmailRequest(token, path, options = {}, {fetcher=fetch, sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))} = {}) {
+  const readOnly = String(options.method || 'GET').toUpperCase() === 'GET';
+  const maxAttempts = readOnly ? 3 : 1; // Never retry send/POST after an uncertain outcome.
+  let r, attempts=0;
+  while (attempts < maxAttempts) {
+    attempts++;
+    try { r = await fetcher(endpoint + path, {
     ...options,
     signal: AbortSignal.timeout(15000),
     headers: { authorization: "Bearer " + token, ...options.headers },
-  });
+    }); } catch(error) {
+      if(attempts < maxAttempts) { await sleep(250 * 2 ** (attempts-1)); continue; }
+      throw Object.assign(Error('Gmail transport unavailable'), {status:503,phase:readOnly?'gmail_read':'gmail_write',attempts,retryable:readOnly});
+    }
+    if(readOnly && [408,429,500,502,503,504].includes(r.status) && attempts < maxAttempts) {
+      await r.body?.cancel();
+      await sleep(250 * 2 ** (attempts-1)); continue;
+    }
+    break;
+  }
   if (!r.ok) {
     const failure = await r.json().catch(() => ({}));
     const reasons = [failure.error?.status, ...(failure.error?.errors || []).map(x => x.reason),
@@ -46,7 +60,7 @@ export async function gmailRequest(token, path, options = {}) {
         : reasons.some(x => ["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "RESOURCE_EXHAUSTED"].includes(x))
           ? "Gmail quota limit reached; retry after the provider limit resets."
           : "Check the Gmail connection and Google Cloud API configuration.";
-    throw Object.assign(Error(`Gmail request failed (${r.status}). ${detail}`), { status: r.status });
+    throw Object.assign(Error(`Gmail request failed (${r.status}). ${detail}`), { status: r.status, phase:readOnly?"gmail_read":"gmail_write",attempts,retryable:readOnly && [408,429,500,502,503,504].includes(r.status) });
   }
   return r.json();
 }

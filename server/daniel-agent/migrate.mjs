@@ -3,7 +3,7 @@ import { database } from "./db.mjs";
 export const MIGRATION_FILES = Object.freeze([
   "001_sales_agent.sql", "002_complete_agent.sql", "003_autonomous.sql",
   "004_reply_safety.sql", "005_team_offer.sql", "006_isolated_recovery.sql",
-  "007_prospecting_only_ramp.sql",
+  "007_prospecting_only_ramp.sql", "008_schools_campaign.sql",
 ]);
 export function statements(source) {
   const out = [];
