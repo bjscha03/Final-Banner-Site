@@ -1,7 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import auth from './_shared/server-auth.cjs';
-import { parseTaxYear, SALES_TAX_QUERY, buildSalesTaxReport, salesTaxCsv } from './_shared/sales-tax-report.mjs';
+import { parseTaxYear, SALES_TAX_QUERY, SALES_TAX_HISTORY_QUERY, buildSalesTaxHistory, buildSalesTaxReport, salesTaxCsv } from './_shared/sales-tax-report.mjs';
 
 const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' };
 const reply = (statusCode, body) => ({ statusCode, headers, body: JSON.stringify(body) });
@@ -18,8 +18,12 @@ export function createHandler(connect = neon, clock = () => new Date()) {
     const url = process.env.NETLIFY_DATABASE_URL || process.env.DATABASE_URL;
     if (!url) return reply(503, { error: 'Order database is not configured. No report was generated.' });
     try {
-      const rows = await connect(url).query(SALES_TAX_QUERY, [year]);
-      const report = buildSalesTaxReport(rows, year, clock());
+      const sql = connect(url);
+      const generatedAt = clock();
+      const historyRows = await sql.query(SALES_TAX_HISTORY_QUERY, []);
+      const history = buildSalesTaxHistory(historyRows[0], year, generatedAt);
+      const rows = await sql.query(SALES_TAX_QUERY, [year]);
+      const report = { ...buildSalesTaxReport(rows, year, generatedAt), history };
       if (params.format === 'csv') return { statusCode: 200,
         headers: { ...headers, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bof-sales-tax-${year}.csv"` },
         body: salesTaxCsv(report) };

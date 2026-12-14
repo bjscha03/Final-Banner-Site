@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
-import { SALES_TAX_QUERY, buildSalesTaxReport, salesTaxCsv, parseTaxYear } from '../_shared/sales-tax-report.mjs';
+import { SALES_TAX_QUERY, SALES_TAX_HISTORY_QUERY, buildSalesTaxHistory, buildSalesTaxReport, salesTaxCsv, parseTaxYear } from '../_shared/sales-tax-report.mjs';
 import { createHandler } from '../admin-sales-tax.mjs';
 import auth from '../_shared/server-auth.cjs';
 
@@ -11,7 +11,8 @@ const grouped = (overrides = {}) => ({ month: 1, order_count: '1', gross_sales_c
 test('2027 is the default; validate years without coercing malformed parameters', () => {
   assert.equal(parseTaxYear(), 2027);
   assert.equal(parseTaxYear('2027'), 2027);
-  for (const value of ['', '2027 OR 1=1', '2027.0', '-2027', '2100', ' 2027']) assert.throws(() => parseTaxYear(value));
+  assert.equal(parseTaxYear('2100'), 2100);
+  for (const value of ['', '2027 OR 1=1', '2027.0', '-2027', '10000', ' 2027']) assert.throws(() => parseTaxYear(value));
 });
 
 test('fills all months, uses integer cents, and distinguishes running totals, current YTD, and grand total', () => {
@@ -104,7 +105,7 @@ test('endpoint requires verified admin for JSON and CSV; validates before DB; fa
   process.env.NETLIFY_DATABASE_URL = 'postgres://fixture.invalid/test';
   try {
     let calls = 0;
-    const handler = createHandler(() => ({ query: async (sql, params) => { calls++; assert.equal(sql, SALES_TAX_QUERY); assert.deepEqual(params, [2027]); return [grouped()]; } }), now);
+    const handler = createHandler(() => ({ query: async (sql, params) => { calls++; if (sql === SALES_TAX_HISTORY_QUERY) { assert.deepEqual(params, []); return [{ first_order_month: '2025-10', latest_order_month: '2026-12' }]; } assert.equal(sql, SALES_TAX_QUERY); assert.deepEqual(params, [2027]); return [grouped()]; } }), now);
     const event = { httpMethod: 'GET', headers: {}, queryStringParameters: {} };
     for (const query of [{}, { format: 'csv' }]) assert.equal((await handler({ ...event, queryStringParameters: query })).statusCode, 401);
     const customer = auth.createSessionToken({ id: 'customer', is_admin: false });
@@ -127,6 +128,75 @@ test('endpoint requires verified admin for JSON and CSV; validates before DB; fa
     assert.equal(failed.statusCode, 500);
     assert.doesNotMatch(failed.body, /private database details/);
     assert.equal(JSON.parse(failed.body).months, undefined);
+  } finally {
+    if (saved.secret === undefined) delete process.env.AUTH_SESSION_SECRET; else process.env.AUTH_SESSION_SECRET = saved.secret;
+    if (saved.url === undefined) delete process.env.NETLIFY_DATABASE_URL; else process.env.NETLIFY_DATABASE_URL = saved.url;
+  }
+});
+
+
+test('discovers the launch year, fills intervening empty years, and extends beyond 2027/current year without a fixed end year', () => {
+  const history = buildSalesTaxHistory({ first_order_month: '2025-10', latest_order_month: '2026-12' }, 2027, new Date('2026-12-14T17:00:00Z'));
+  assert.equal(history.firstOrderMonth, '2025-10');
+  assert.deepEqual(history.years, [2025, 2026, 2027, 2028]);
+  assert.equal(buildSalesTaxHistory({ first_order_month: '2025-10', latest_order_month: '2030-02' }, 2027, now()).endYear, 2030);
+  assert.equal(buildSalesTaxHistory({}, 2027, new Date('2031-01-01T05:00:00Z')).endYear, 2032);
+  assert.equal(buildSalesTaxHistory({}, 2035, now()).endYear, 2035);
+  assert.equal(buildSalesTaxHistory({}, 2027, now()).firstOrderMonth, null);
+  for (const row of [{ first_order_month: 'invalid' }, { first_order_month: '2025-10', latest_order_month: null }, { first_order_month: '2026-12', latest_order_month: '2025-10' }]) assert.throws(() => buildSalesTaxHistory(row));
+});
+
+test('PostgreSQL history spans refunded-only months and multiple years, ignores fixtures, and exports each selected year', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`CREATE TABLE orders (created_at timestamp, status text, subtotal_cents integer, total_cents integer, tax_cents integer, is_test_order boolean default false, payment_method text default 'stripe');
+      INSERT INTO orders VALUES
+      ('2001-01-01','paid',100,106,6,true,'stripe'),
+      ('2002-01-01','paid',100,106,6,false,'admin_deploy_preview_test'),
+      ('2025-09-30 16:00:00','refunded',100,106,6,false,'stripe'),
+      ('2025-10-01 04:00:00','paid',10000,10601,601,false,'stripe'),
+      ('2027-01-01 05:00:00','paid',100,107,7,false,'stripe');
+      SET TIME ZONE 'Asia/Tokyo';`);
+    const history = buildSalesTaxHistory((await db.query(SALES_TAX_HISTORY_QUERY)).rows[0], 2027, now());
+    assert.equal(history.firstOrderMonth, '2025-09');
+    assert.deepEqual(history.years, [2025, 2026, 2027, 2028]);
+    for (const [year, tax, count] of [[2025, 601, 1], [2026, 0, 0], [2027, 7, 1], [2028, 0, 0]]) {
+      const report = buildSalesTaxReport((await db.query(SALES_TAX_QUERY, [year])).rows, year, now());
+      assert.equal(report.months.length, 12);
+      assert.equal(report.total.taxCollectedCents, tax);
+      assert.equal(report.total.orderCount, count);
+      const csv = salesTaxCsv(report);
+      assert.match(csv, new RegExp(`January ${year}`));
+      assert.match(csv, new RegExp(`${year} grand total`));
+      if (year === 2025) assert.equal(report.months[9].taxCollectedCents, 601);
+    }
+    await db.exec('DELETE FROM orders;');
+    assert.equal(buildSalesTaxHistory((await db.query(SALES_TAX_HISTORY_QUERY)).rows[0], 2027, now()).firstOrderMonth, null);
+  } finally { await db.close(); }
+});
+
+test('authenticated endpoint applies the selected year to JSON, query parameters and CSV filename/content', async () => {
+  const saved = { secret: process.env.AUTH_SESSION_SECRET, url: process.env.NETLIFY_DATABASE_URL };
+  process.env.AUTH_SESSION_SECRET = 'sales-tax-selected-year-test';
+  process.env.NETLIFY_DATABASE_URL = 'postgres://fixture.invalid/test';
+  try {
+    const token = auth.createSessionToken({ id: 'admin', is_admin: true });
+    for (const year of [2025, 2026, 2027, 2028, 2030]) {
+      const handler = createHandler(() => ({ query: async (sql, params) => {
+        if (sql === SALES_TAX_HISTORY_QUERY) return [{ first_order_month: '2025-10', latest_order_month: '2026-12' }];
+        assert.deepEqual(params, [year]); return [grouped({ month: 10, tax_collected_cents: 123 })];
+      } }), now);
+      const event = { httpMethod: 'GET', headers: { authorization: `Bearer ${token}` }, queryStringParameters: { year: String(year) } };
+      const json = JSON.parse((await handler(event)).body);
+      assert.equal(json.year, year);
+      assert.equal(json.history.firstOrderMonth, '2025-10');
+      assert.equal(json.months[9].label, `October ${year}`);
+      const csv = await handler({ ...event, queryStringParameters: { ...event.queryStringParameters, format: 'csv' } });
+      assert.equal(csv.statusCode, 200);
+      assert.match(csv.headers['Content-Disposition'], new RegExp(`bof-sales-tax-${year}.csv`));
+      assert.match(csv.body, new RegExp(`October ${year}`));
+      assert.match(csv.body, new RegExp(`${year} grand total`));
+    }
   } finally {
     if (saved.secret === undefined) delete process.env.AUTH_SESSION_SECRET; else process.env.AUTH_SESSION_SECRET = saved.secret;
     if (saved.url === undefined) delete process.env.NETLIFY_DATABASE_URL; else process.env.NETLIFY_DATABASE_URL = saved.url;

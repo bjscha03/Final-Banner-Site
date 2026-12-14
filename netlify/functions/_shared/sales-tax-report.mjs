@@ -4,19 +4,30 @@ export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', '
 
 export function parseTaxYear(value) {
   if (value === undefined || value === null) return DEFAULT_TAX_YEAR;
-  if (!/^20\d{2}$/.test(String(value))) throw new Error('Year must be between 2000 and 2099.');
+  if (!/^[2-9]\d{3}$/.test(String(value))) throw new Error('Year must be between 2000 and 9999.');
   return Number(value);
 }
 
 // One row per order, no item joins, no list pagination, no rate calculation.
 // JSON access tolerates optional columns on older schemas without migrations.
-export const SALES_TAX_QUERY = `
+const ORDER_TIMES_CTE = `
 WITH order_times AS (
   SELECT o.*, CASE WHEN pg_typeof(o.created_at) = 'timestamp without time zone'::regtype
     THEN (o.created_at::text || 'Z')::timestamptz
     ELSE o.created_at::timestamptz END AS report_created_at
   FROM orders o
-), source AS (
+ )`;
+
+// Discover the complete non-test order history, including refunded/cancelled
+// months. Those orders still define coverage even though their tax is excluded.
+export const SALES_TAX_HISTORY_QUERY = `${ORDER_TIMES_CTE}
+SELECT TO_CHAR(MIN(report_created_at AT TIME ZONE 'America/New_York'), 'YYYY-MM') AS first_order_month,
+  TO_CHAR(MAX(report_created_at AT TIME ZONE 'America/New_York'), 'YYYY-MM') AS latest_order_month
+FROM order_times o
+WHERE LOWER(COALESCE(to_jsonb(o)->>'is_test_order', 'false')) <> 'true'
+  AND LOWER(BTRIM(COALESCE(to_jsonb(o)->>'payment_method', ''))) <> 'admin_deploy_preview_test'`;
+
+export const SALES_TAX_QUERY = `${ORDER_TIMES_CTE}, source AS (
   SELECT o.report_created_at AT TIME ZONE 'America/New_York' AS local_created_at,
     LOWER(BTRIM(COALESCE(o.status, ''))) AS status,
     o.subtotal_cents, o.total_cents, o.tax_cents,
@@ -59,6 +70,23 @@ const integer = value => {
   return number;
 };
 const add = (a, b) => Object.fromEntries(totalKeys.map(key => [key, integer(a[key] + b[key])]));
+
+export function buildSalesTaxHistory(row = {}, year = DEFAULT_TAX_YEAR, now = new Date()) {
+  const firstOrderMonth = row.first_order_month ?? null;
+  const latestOrderMonth = row.latest_order_month ?? null;
+  for (const month of [firstOrderMonth, latestOrderMonth]) {
+    if (month !== null && !/^[2-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Invalid order history month.');
+  }
+  if (Boolean(firstOrderMonth) !== Boolean(latestOrderMonth) || (firstOrderMonth && firstOrderMonth > latestOrderMonth)) throw new Error('Invalid order history range.');
+  const currentYear = Number(new Intl.DateTimeFormat('en-US', { timeZone: REPORT_TIME_ZONE, year: 'numeric' }).format(now));
+  const firstYear = firstOrderMonth ? Number(firstOrderMonth.slice(0, 4)) : DEFAULT_TAX_YEAR;
+  // Include intervening empty years and at least one year beyond 2027/current
+  // year. The next-year control can extend this range without a code change.
+  const startYear = Math.min(firstYear, DEFAULT_TAX_YEAR, year);
+  const endYear = Math.min(9999, Math.max(DEFAULT_TAX_YEAR + 1, currentYear + 1, Number(latestOrderMonth?.slice(0, 4)) || 0, year));
+  return { firstOrderMonth, latestOrderMonth, startYear, endYear,
+    years: Array.from({ length: endYear - startYear + 1 }, (_, index) => startYear + index) };
+}
 
 export function buildSalesTaxReport(rows, year = DEFAULT_TAX_YEAR, now = new Date()) {
   year = parseTaxYear(year);
