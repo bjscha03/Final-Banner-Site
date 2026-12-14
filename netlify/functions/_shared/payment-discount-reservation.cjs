@@ -159,6 +159,11 @@ async function claimNew20(sql, order) {
 async function claimStoredCode(sql, order, code) {
   const [coupon]=await sql`SELECT campaign FROM discount_codes WHERE UPPER(code)=${code}`;
   const outreach=require('./outreach-business-promotion.cjs');
+  if(coupon?.campaign===outreach.SCHOOL_CAMPAIGN) {
+    return await outreach.claimSchoolCode(sql,order,code)
+      ? {ok:true,claimed:true,kind:'school_season'}
+      : conflict('DISCOUNT_RESERVATION_CONFLICT','This school code is unavailable or has expired.',code);
+  }
   if(coupon?.campaign===outreach.CAMPAIGN) {
     return await outreach.claimBusinessCode(sql,order,code)
       ? {ok:true,claimed:true,kind:'stored'}
@@ -324,6 +329,13 @@ async function completePaymentDiscount(sql, order) {
   if (!code || isTestOrder(order) || !hasAppliedPromo(order)
       || code === 'NEW20' || code === 'POSTCARD25' || isNonStoredCampaignCode(code)) {
     return { ok: true, kind: code ? 'not_stored' : 'none' };
+  }
+
+  const [schoolCoupon] = await sql`SELECT campaign FROM discount_codes WHERE UPPER(code)=${code}`;
+  const schoolOutreach = require('./outreach-business-promotion.cjs');
+  if(schoolCoupon?.campaign === schoolOutreach.SCHOOL_CAMPAIGN) {
+    return await schoolOutreach.recordSchoolRedemption(sql,order,code)
+      ? {ok:true,kind:'school_season'} : {ok:false,code:'DISCOUNT_COMPLETION_CONFLICT'};
   }
 
   const completed = await sql`

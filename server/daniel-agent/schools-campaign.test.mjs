@@ -9,6 +9,10 @@ import {prepareBusinessOffer,businessOfferBody} from './business-offer.mjs';
 import {campaignAllowed} from './schools-policy.mjs';
 import {revalidateBacklog} from './backlog-revalidation.mjs';
 import {dispatch} from './dispatch.mjs';
+import promotion from '../../netlify/functions/_shared/outreach-business-promotion.cjs';
+import validation from '../../netlify/functions/_shared/discount-validation.cjs';
+import payments from '../../netlify/functions/_shared/payment-discount-reservation.cjs';
+import totals from '../../netlify/functions/_shared/checkoutTotals.cjs';
 
 const fixtureInput = (patch={}) => ({name:'Lincoln High School',website:'https://example.test',source_url:'https://example.test/contact',contact_name:'School office',email:randomUUID()+'@example.test',segment:'Education',outreach_campaign:'schools-2027',...patch});
 async function controls(sql,paused=true) { await sql`UPDATE daniel_sales.settings SET paused=${paused},auto_prospect=false,auto_followup=false,schools_intro_enabled=true,outreach_scope='schools_only' WHERE id=1`;return (await sql`SELECT * FROM daniel_sales.settings WHERE id=1`)[0]; }
@@ -81,7 +85,7 @@ test('school intro gets a stable school-name 25% checkout code before any reply;
   const second=await prepareBusinessOffer(f.sql,m,{promoSql:f.sql});
   assert.equal(first.ai_metadata.outreach_offer.code,'LINCOLNHIGHSCHOOL25');
   assert.equal(first.ai_metadata.outreach_offer.code,second.ai_metadata.outreach_offer.code);
-  assert.match(businessOfferBody(first,first.ai_metadata.outreach_offer),/Your code: LINCOLNHIGHSCHOOL25 — 25% off/);
+  assert.match(businessOfferBody(first,first.ai_metadata.outreach_offer),/Your school code: LINCOLNHIGHSCHOOL25 — 25% off/);
   assert.equal((await f.sql`SELECT replied_at FROM daniel_sales.contacts WHERE id=${p.contact_id}`)[0].replied_at,null);
   const old=await createProspect(f.sql,fixtureInput({outreach_campaign:null}),'fixture');
   const oldDraft=await saveDraft(f.sql,{contact_id:old.contact_id,kind:'intro',due_at:TEST_NOW,subject:'Hold',body:'Legacy must remain held.'},'fixture');
@@ -114,5 +118,76 @@ test('school-only research cannot consume a legacy prospect, and dispatch cannot
   assert.equal(schoolResult.simulated,1);assert.equal(schoolResult.sent,0);assert.equal(calls,0);
   const [delivered]=await f.sql`SELECT body FROM daniel_sales.test_deliveries WHERE message_id=${intro.id}`;
   assert.match(delivered.body,/LINCOLNHIGHSCHOOL25/);
+ }finally{await f.close();}
+});
+
+
+test('school season code supports multiple pending orders, repeat paid orders from one purchaser, and idempotent redemption without consuming the code',async()=>{
+ const f=await createTestDatabase();try{
+  const offer=await promotion.issueSchoolCode(f.sql,{accountId:randomUUID(),contactId:randomUUID(),businessName:'Lincoln High School'});
+  const email='school-purchaser@example.test',userId=randomUUID();
+  const makeOrder=async key=>(await f.sql`INSERT INTO orders(id,email,user_id,checkout_idempotency_key,discount_code,applied_discount_type,applied_discount_cents) VALUES(${randomUUID()},${email},${userId},${key},${offer.code},'promo',2500) RETURNING *`)[0];
+  const a=await makeOrder('school-a'),b=await makeOrder('school-b');
+  assert.equal((await payments.claimPaymentDiscount(f.sql,a)).ok,true);
+  assert.equal((await payments.claimPaymentDiscount(f.sql,b)).ok,true);
+  for(const order of [a,b]){
+   await f.sql`UPDATE orders SET status='paid' WHERE id=${order.id}`;
+   assert.equal((await payments.completePaymentDiscount(f.sql,order)).ok,true);
+   assert.equal((await payments.completePaymentDiscount(f.sql,order)).ok,true);
+   assert.equal((await validation.validateDiscountForCheckout({sql:f.sql,code:offer.code,email,userId,now:new Date(TEST_NOW)})).valid,true);
+  }
+  assert.equal((await f.sql`SELECT count(*)::int AS n FROM outreach_school_redemptions WHERE code=${offer.code}`)[0].n,2);
+  const coupon=(await f.sql`SELECT * FROM discount_codes WHERE code=${offer.code}`)[0];
+  assert.equal(coupon.single_use,false);assert.equal(coupon.used,false);assert.equal(coupon.order_id,null);
+  assert.equal(coupon.max_total_uses,null);assert.equal(coupon.max_uses_per_customer,null);
+  assert.equal(new Date(coupon.expires_at).toISOString(),'2027-07-01T04:00:00.000Z');
+  const again=await promotion.issueSchoolCode(f.sql,{accountId:offer.account_id,contactId:randomUUID(),businessName:'Renamed School'});
+  assert.equal(again.code,offer.code);
+  const c=await makeOrder('school-c');await payments.claimPaymentDiscount(f.sql,c);await payments.releasePaymentDiscount(f.sql,c);
+  assert.equal((await validation.validateDiscountForCheckout({sql:f.sql,code:offer.code,email,userId,now:new Date(TEST_NOW)})).valid,true);
+  const body=businessOfferBody({body:'An entrance banner can help families find the office.'},offer);
+  assert.match(body,/all season through June 30, 2027/);assert.match(body,/multiple orders/);assert.doesNotMatch(body,/first banner|sitewide|no expiration/i);
+ }finally{await f.close();}
+});
+
+test('school discount applies only to banner lines and expires precisely after June 30 Eastern; revocation still wins',async()=>{
+ const f=await createTestDatabase();try{
+  const offer=await promotion.issueSchoolCode(f.sql,{accountId:randomUUID(),contactId:randomUUID(),businessName:'Season School'});
+  const items=[{id:'banner',product_type:'banner',width_in:24,height_in:24,quantity:1,line_total_cents:10000},{id:'display',product_type:'specialty',quantity:1,line_total_cents:10000}];
+  const before=await validation.validateDiscountForCheckout({sql:f.sql,code:offer.code,items,now:new Date('2027-07-01T03:59:59.999Z')});
+  assert.equal(before.valid,true);assert.equal(before.discount.discountScope,'banner_lines');
+  assert.equal(totals.computeTotals(items,.06,{minFloorCents:2000,freeShipping:true},before.discount).applied_discount_cents,2500);
+  const order=(await f.sql`INSERT INTO orders(id,email,discount_code,applied_discount_type,applied_discount_cents) VALUES(${randomUUID()},'school@example.test',${offer.code},'promo',2500) RETURNING *`)[0];
+  await f.setClock('2027-07-01T03:59:59.999Z');assert.equal((await payments.claimPaymentDiscount(f.sql,order)).ok,true);
+  await f.setClock('2027-07-01T04:00:00Z');
+  assert.equal((await validation.validateDiscountForCheckout({sql:f.sql,code:offer.code,items,now:new Date('2027-07-01T04:00:00Z')})).valid,false);
+  assert.equal((await payments.claimPaymentDiscount(f.sql,order)).ok,false);
+  await assert.rejects(promotion.issueSchoolCode(f.sql,{accountId:offer.account_id,contactId:offer.contact_id,businessName:'Season School'}),/season has ended/);
+  await f.setClock(TEST_NOW);await f.sql`UPDATE outreach_business_codes SET status='revoked' WHERE code=${offer.code}`;
+  assert.equal((await validation.validateDiscountForCheckout({sql:f.sql,code:offer.code,now:new Date(TEST_NOW)})).valid,false);
+  assert.equal((await payments.claimPaymentDiscount(f.sql,order)).ok,false);
+  await assert.rejects(promotion.issueSchoolCode(f.sql,{accountId:offer.account_id,contactId:offer.contact_id,businessName:'Season School'}));
+ }finally{await f.close();}
+});
+
+test('school conversion preserves its name/code and historical redemption reference while non-school issuance stays single-use',async()=>{
+ const f=await createTestDatabase();try{
+  const accountId=randomUUID(),contactId=randomUUID();
+  const old=await promotion.issueBusinessCode(f.sql,{accountId,contactId,businessName:'Converted School'});
+  const previous=(await f.sql`INSERT INTO orders(id,email,discount_code,applied_discount_type,applied_discount_cents) VALUES(${randomUUID()},'old-school@example.test',${old.code},'promo',2500) RETURNING *`)[0];
+  await payments.claimPaymentDiscount(f.sql,previous);
+  await f.sql`UPDATE orders SET status='paid' WHERE id=${previous.id}`;
+  await payments.completePaymentDiscount(f.sql,previous);
+  const school=await promotion.issueSchoolCode(f.sql,{accountId,contactId,businessName:'Converted School'});
+  assert.equal(school.code,old.code);assert.equal(school.offer_type,'school');assert.equal(school.redeemed_order_id,previous.id);
+  const business=await promotion.issueBusinessCode(f.sql,{accountId:randomUUID(),contactId:randomUUID(),businessName:'Ordinary Business'});
+  const coupon=(await f.sql`SELECT * FROM discount_codes WHERE code=${business.code}`)[0];
+  assert.equal(coupon.single_use,true);assert.equal(coupon.max_total_uses,1);assert.equal(coupon.campaign,promotion.CAMPAIGN);
+  const order=(await f.sql`INSERT INTO orders(id,email,discount_code,applied_discount_type,applied_discount_cents) VALUES(${randomUUID()},'buyer@example.test',${business.code},'promo',2500) RETURNING *`)[0];
+  assert.equal((await payments.claimPaymentDiscount(f.sql,order)).ok,true);
+  await f.sql`UPDATE orders SET status='paid' WHERE id=${order.id}`;
+  assert.equal((await payments.completePaymentDiscount(f.sql,order)).ok,true);
+  assert.equal((await validation.validateDiscountForCheckout({sql:f.sql,code:business.code,now:new Date(TEST_NOW)})).valid,false);
+  assert.match(businessOfferBody({body:'A business banner.'},business),/first banner/);
  }finally{await f.close();}
 });

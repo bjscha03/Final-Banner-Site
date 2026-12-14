@@ -15,10 +15,11 @@ export function businessOfferBody(message, offer) {
   if (!offer || offer.status!=='issued' || !/^[A-Z0-9]+$/.test(offer.code)) throw Error('An issued business offer is required');
   let body=String(message.body);
   // Retain reviewed copy byte-for-byte except an exact obsolete server offer.
-  // Never add the old unlimited/sitewide claims to the new first-banner line.
+  // Never add the old unlimited/sitewide claims to the current school/business offer.
   if(message.ai_metadata?.team_offer?.code) body=body.replace(legacyOfferText(message.ai_metadata.team_offer.code),'').trim();
   body=body.replace(/^Your code: [A-Z0-9]+ — 25% off your first banner\.$/gm,'').trim();
-  return body+'\n\n'+promotion.offerText(offer.code);
+  body=body.replace(/^Your school code: [A-Z0-9]+ — .*$/gm,'').trim();
+  return body+'\n\n'+(offer.offer_type==='school' ? promotion.schoolOfferText(offer.code) : promotion.offerText(offer.code));
 }
 
 export async function prepareBusinessOffer(sql, message, {env=environment(),promoSql}={}) {
@@ -32,7 +33,7 @@ export async function prepareBusinessOffer(sql, message, {env=environment(),prom
     if(!String(contact.company || '').toUpperCase().replace(/[^A-Z0-9]/g,'')) {
       throw Object.assign(Error('Business name cannot form an offer code'),{code:'BUSINESS_OFFER_UNAVAILABLE'});
     }
-    offer=await promotion.issueBusinessCode(promoSql || promotionDatabase(env),{
+    offer=await (schoolCampaignAccount(contact) ? promotion.issueSchoolCode : promotion.issueBusinessCode)(promoSql || promotionDatabase(env),{
       accountId:contact.account_id,contactId:contact.id,businessName:contact.company,
     });
   } catch(error) {

@@ -43,7 +43,7 @@ Before import, review duplicate/shared district inboxes and domains. Existing de
 
 ## Discount policy
 
-School introductions attach the checkout-backed, per-account school-name 25% code before the first send, without requiring a reply. Names are sanitized by the existing issuer and collisions receive a suffix; retries and follow-ups reuse the issued code. Existing checkout issuance/validation/redemption semantics are retained: the current offer says “25% off your first banner,” with a single-use code. Do not promise unlimited/repeat/sitewide use or change terms without a separate decision.
+School introductions attach the checkout-backed, per-account school-name 25% code before the first send, without requiring a reply. Names are sanitized by the existing issuer and collisions receive a suffix; retries and follow-ups reuse the issued code. School codes are reusable for 25% off banner orders for the school, all season through June 30, 2027 Eastern Time (exclusive cutoff July 1, 2027 at 04:00 UTC). The same code can be used on multiple orders, including repeat orders from the same purchaser. Banner lines only are discounted; other products are excluded. Apply storefront migration 051 before deploying the updated issuer/checkout code. Non-school issuance remains single-use with its existing terms.
 
 The inspected code/knowledge already contained broad personalized business offers, which differed from the quoted shared-code Settings rule. In schools-only mode, custom issuance is restricted to explicitly enrolled schools and personalized manual reply-code generation is disabled. Non-school outreach is blocked; its policy remains one shared code manually after a confirmed reply. No shared code was invented, no human reply was automated, and no already-issued code was revoked.
 
@@ -51,5 +51,5 @@ The inspected code/knowledge already contained broad personalized business offer
 
 1. Review/deploy the PR; keep Daniel paused throughout deployment.
 2. Map and deduplicate the CSV using the fields above. Confirm whether schools sharing a district domain/inbox should be grouped by district.
-3. Confirm the existing single-use first-banner offer is intended; broader reuse needs a separate explicit change.
+3. Verify the reusable school offer and June 30, 2027 expiration after applying storefront migration 051. This follow-up changes no pause, enrollment, sending or import controls.
 4. Review qualified school introductions/code renderings. A later explicit owner instruction must authorize resume; this work order does not.
