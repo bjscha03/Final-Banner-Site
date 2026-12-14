@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import sharp from 'sharp';
 import { createHash, randomUUID } from 'node:crypto';
+import { truncate, unlink, writeFile } from 'node:fs/promises';
 
 const path = '/google-ads-banner?product=banner&gclid=issue-regression';
 
@@ -47,6 +48,44 @@ test('a persistent module failure stops after one recovery and offers a working 
   await page.request.get(`/__issue_qa/failure/${id}?mode=off&asset=Terms`);
   await page.getByRole('button', { name: 'Reload page', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Terms and Conditions', exact: true })).toBeVisible();
+});
+
+test('an oversized PNG offers a fresh picker and never retries a previous banner', async ({ page }, testInfo) => {
+  const uploads: string[] = [];
+  page.on('request', request => {
+    const { pathname } = new URL(request.url());
+    if (/\/(upload-file|cloudinary-upload-signature|artwork-original-upload)$/.test(pathname)) uploads.push(pathname);
+  });
+  // A sparse file gives the native chooser the reported byte count without allocating a 336 MiB image.
+  const oversized = testInfo.outputPath('oversized.png');
+  await writeFile(oversized, Buffer.from('89504e470d0a1a0a', 'hex'));
+  try {
+    await truncate(oversized, 352_158_818);
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
+    await page.getByLabel(/^Upload (?:your )?artwork$/i).first().setInputFiles(oversized);
+    const dialog = page.getByRole('dialog', { name: 'This file is too large' });
+    await expect(dialog).toContainText('336 MB');
+    await expect(dialog).toContainText('300 MB');
+    await expect(dialog.getByRole('link')).toHaveAttribute('href', /^mailto:support@bannersonthefly\.com\?/);
+    expect(uploads).toHaveLength(0);
+
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), dialog.getByLabel('Choose a smaller file').click()]);
+    const artwork = await sharp({ create: { width: 1200, height: 600, channels: 4, background: '#18448d' } }).webp().toBuffer();
+    const name = `recovered-${randomUUID()}.webp`;
+    await page.route('https://res.cloudinary.com/issue-regression/**', route => route.fulfill({ contentType: 'image/webp', headers: { 'access-control-allow-origin': '*' }, body: artwork }));
+    await chooser.setFiles({ name, mimeType: 'image/webp', buffer: artwork });
+    await expect(dialog).toHaveCount(0);
+    const replace = page.getByLabel('Replace uploaded artwork');
+    await expect(replace).toBeEnabled();
+    await replace.setInputFiles(oversized);
+    await expect(dialog).toContainText('Your previous artwork is still selected.');
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Retry upload/i })).toHaveCount(0);
+    expect(uploads).toHaveLength(1);
+  } finally {
+    await unlink(oversized);
+  }
 });
 
 test('WebP goes through the banner uploader unchanged and displays a usable preview', async ({ page }) => {

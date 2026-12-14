@@ -45,6 +45,7 @@ import MobileSubtotalBar from '@/components/design/MobileSubtotalBar';
 import AIArtworkHelp from '@/components/design/AIArtworkHelp';
 import DesignPageHero from '@/components/design/DesignPageHero';
 import RealOrdersStrip from '@/components/design/RealOrdersStrip';
+import OversizedArtworkDialog from '@/components/design/OversizedArtworkDialog';
 import FileUploader, { type FileUploaderHandle } from '@/components/ui/FileUploader';
 import {
   calcYardSignPricing,
@@ -75,6 +76,7 @@ import {
   getArtworkUploadDiagnostic,
   getArtworkUploadEvidence,
   uploadArtworkFile,
+  ARTWORK_ACCEPT,
   MAX_ARTWORK_BYTES,
   MAX_ARTWORK_MB,
   getArtworkUploadMessage,
@@ -556,6 +558,7 @@ const Design: React.FC = () => {
     activePdfPreviewCleanupRef.current = null;
   }, []);
   const [uploadError, setUploadError] = useState('');
+  const [oversizedBytes, setOversizedBytes] = useState<number | null>(null);
   // Fresh banner-page loads start with NO preset selected/highlighted and NO
   // committed size, so the order summary shows $0.00 until the customer
   // explicitly clicks a preset (e.g. 6′ × 3′) or confirms/changes a custom
@@ -1416,13 +1419,16 @@ const Design: React.FC = () => {
     preparingUploadRef.current = true;
     const previousGeneration = uploadGenerationRef.current;
     setIsUploading(true);
-    setUploadError('');
+    if (!activeUploadFileRef.current) setUploadError('');
     try {
       file = await prepareArtworkFile(file);
     } catch (error) {
       if (previousGeneration !== uploadGenerationRef.current) return;
       logUx('upload_error', getArtworkUploadDiagnostic(error, file), getArtworkUploadEvidence(error, file));
-      setUploadError(getArtworkUploadMessage(error));
+      // A rejected replacement never became the active file. Retrying it
+      // would target the previous artwork instead of opening a new picker.
+      if (file.size > MAX_ARTWORK_BYTES) setOversizedBytes(file.size);
+      else setUploadError(getArtworkUploadMessage(error));
       setIsUploading(false);
       return;
     } finally {
@@ -3419,7 +3425,7 @@ const Design: React.FC = () => {
                     <FileUploader
                       ref={fileUploaderRef}
                       onUpload={handleFileUpload}
-                      acceptedTypes="image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf"
+                      acceptedTypes={ARTWORK_ACCEPT}
                       maxSize={MAX_ARTWORK_BYTES}
                       label="Upload your artwork"
                       subText={`PNG, JPG, WebP, or PDF • Max ${MAX_ARTWORK_MB}MB • ${widthDisplay} × ${heightDisplay}`}
@@ -3558,6 +3564,14 @@ const Design: React.FC = () => {
                     <p>{uploadProgress >= 100 ? 'Finalizing artwork…' : `Uploading artwork${uploadProgress > 0 ? ` · ${Math.floor(uploadProgress)}%` : '…'}`}</p>
                     <button type="button" onClick={cancelArtworkUpload} className="min-h-11 font-semibold underline">Cancel upload</button>
                   </div>}
+                  {oversizedBytes !== null && (
+                    <OversizedArtworkDialog
+                      bytes={oversizedBytes}
+                      hasArtwork={Boolean(uploadedFile)}
+                      onDismiss={() => setOversizedBytes(null)}
+                      onUpload={handleFileUpload}
+                    />
+                  )}
                   {uploadError && <div role="alert" className="mt-2 text-sm text-red-600"><p>{uploadError}</p>{activeUploadFileRef.current && <button type="button" disabled={isUploading} onClick={() => void retryActiveArtworkUpload()} className="min-h-11 font-semibold underline">Retry upload</button>}</div>}
                 <p className="text-xs text-gray-400 mt-2 text-center">Every file reviewed by a real designer before printing.</p>
               </ConfigCard>

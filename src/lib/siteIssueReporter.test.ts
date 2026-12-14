@@ -51,6 +51,34 @@ describe('operational issue reporter', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(fetch).toHaveBeenCalledTimes(10);
   });
+  it('keeps a local over-limit selection as a breadcrumb without opening a site issue', async () => {
+    const { trackUploadIssue } = await import('./siteIssueReporter');
+    const { prepareArtworkFile, getArtworkUploadDiagnostic, getArtworkUploadEvidence } = await import('@/utils/uploadArtworkFile');
+    const file = new File(['png'], 'private.png', { type: 'image/png' });
+    Object.defineProperty(file, 'size', { value: 352_158_818 });
+    const error = await prepareArtworkFile(file).catch(reason => reason);
+    const details = { ...getArtworkUploadDiagnostic(error, file), ...getArtworkUploadEvidence(error, file) };
+    expect(details).toMatchObject({ phase: 'validation', status: 413, retryable: false, fileLimitBytes: 314_572_800 });
+    trackUploadIssue('upload_error', details);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetch).not.toHaveBeenCalled();
+    trackUploadIssue('upload_timeout');
+    await vi.advanceTimersByTimeAsync(1);
+    const sent = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+    expect(sent.details.breadcrumbs).toContain('upload_error');
+    expect(JSON.stringify(sent)).not.toContain('private.png');
+  });
+  it.each([
+    { phase: 'chunked', fileBytes: 352_158_818 },
+    { phase: 'validation', fileBytes: 314_572_800 },
+    { phase: 'validation', fileBytes: undefined },
+    { phase: 'validation', fileBytes: 352_158_818, retryable: true },
+  ])('still reports unexpected 413s with %o', async details => {
+    const { trackUploadIssue } = await import('./siteIssueReporter');
+    trackUploadIssue('upload_error', { status: 413, retryable: false, fileLimitBytes: 314_572_800, ...details });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it('records elapsed upload time and only reports failure events', async () => {
     const { trackUploadIssue } = await import('./siteIssueReporter');
     trackUploadIssue('upload_start'); await vi.advanceTimersByTimeAsync(45_000); trackUploadIssue('upload_timeout');
