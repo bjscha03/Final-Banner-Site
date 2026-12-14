@@ -57,6 +57,7 @@ import { revealArtworkElement, useArtworkWorkspaceViewport } from '@/components/
 import MobileFinishingStep from '@/components/design/MobileFinishingStep';
 import LiveFinishingPreview from '@/components/design/LiveFinishingPreview';
 import RealOrdersStrip from '@/components/design/RealOrdersStrip';
+import OversizedArtworkDialog from '@/components/design/OversizedArtworkDialog';
 import FileUploader, { type FileUploaderHandle } from '@/components/ui/FileUploader';
 import PreviewRulerFrame from '@/components/preview/PreviewRulerFrame';
 import ArtworkPreviewEditor, { type ArtworkPreviewEditorHandle } from '@/components/design/ArtworkPreviewEditor';
@@ -93,6 +94,7 @@ import {
   getArtworkUploadDiagnostic,
   getArtworkUploadEvidence,
   uploadArtworkFile,
+  ARTWORK_ACCEPT,
   MAX_ARTWORK_BYTES,
   MAX_ARTWORK_MB,
   getArtworkUploadMessage,
@@ -340,6 +342,7 @@ const GoogleAdsBanner: React.FC = () => {
     activePdfPreviewCleanupRef.current = null;
   }, []);
   const [uploadError, setUploadError] = useState('');
+  const [oversizedBytes, setOversizedBytes] = useState<number | null>(null);
   // Start with the displayed banner size selected and priced. Explicit URL
   // dimensions and restored cart items still override this initial selection.
   const [activePreset, setActivePreset] = useState<number | null>(
@@ -1412,13 +1415,16 @@ const GoogleAdsBanner: React.FC = () => {
     preparingUploadRef.current = true;
     const previousGeneration = uploadGenerationRef.current;
     setIsUploading(true);
-    setUploadError('');
+    if (!activeUploadFileRef.current) setUploadError('');
     try {
       file = await prepareArtworkFile(file);
     } catch (error) {
       if (previousGeneration !== uploadGenerationRef.current) return;
       logUx('upload_error', getArtworkUploadDiagnostic(error, file), getArtworkUploadEvidence(error, file));
-      setUploadError(getArtworkUploadMessage(error));
+      // A rejected replacement never became the active file. Retrying it
+      // would target the previous artwork instead of opening a new picker.
+      if (file.size > MAX_ARTWORK_BYTES) setOversizedBytes(file.size);
+      else setUploadError(getArtworkUploadMessage(error));
       setIsUploading(false);
       return;
     } finally {
@@ -3177,7 +3183,7 @@ const GoogleAdsBanner: React.FC = () => {
                       <FileUploader
                         ref={fileUploaderRef}
                         onUpload={handleFileUpload}
-                        acceptedTypes="image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf"
+                        acceptedTypes={ARTWORK_ACCEPT}
                         maxSize={MAX_ARTWORK_BYTES}
                         choiceCard={mobilePaidLayout}
                         label={mobilePaidLayout ? 'Upload artwork' : 'Upload your artwork'}
@@ -3313,6 +3319,14 @@ const GoogleAdsBanner: React.FC = () => {
                     <p>{uploadProgress >= 100 ? 'Finalizing artwork…' : `Uploading artwork${uploadProgress > 0 ? ` · ${Math.floor(uploadProgress)}%` : '…'}`}</p>
                     <button type="button" onClick={cancelArtworkUpload} className="min-h-11 font-semibold underline">Cancel upload</button>
                   </div>}
+                  {oversizedBytes !== null && (
+                    <OversizedArtworkDialog
+                      bytes={oversizedBytes}
+                      hasArtwork={Boolean(uploadedFile)}
+                      onDismiss={() => setOversizedBytes(null)}
+                      onUpload={handleFileUpload}
+                    />
+                  )}
                   {uploadError && <div role="alert" className="mt-2 text-sm text-red-600"><p>{uploadError}</p>{activeUploadFileRef.current && <button type="button" disabled={isUploading} onClick={() => void retryActiveArtworkUpload()} className="min-h-11 font-semibold underline">Retry upload</button>}</div>}
                   <p className="text-xs text-gray-400 mt-2 text-center">Every file reviewed by a real designer before printing.</p>
                 </ConfigCard>);
