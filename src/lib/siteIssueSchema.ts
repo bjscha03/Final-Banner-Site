@@ -1,3 +1,5 @@
+import { safeScriptSource, sanitizeScriptEvidence } from './scriptDiagnostics';
+
 export const SITE_ISSUE_KINDS = ['upload_error', 'upload_timeout', 'upload_preview_error', 'checkout_error', 'checkout_load_error', 'page_error', 'page_crash', 'monitor_test'] as const;
 export type SiteIssueKind = typeof SITE_ISSUE_KINDS[number];
 export type SiteIssue = {
@@ -52,7 +54,7 @@ export function issueDetails(input: unknown): SiteIssue['details'] {
     if (typeof value === 'string' && /^[A-Za-z0-9_.<>+/-]{1,100}$/.test(value)) result[key] = value;
     if (['status', 'initialStatus'].includes(key) && typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 599) result[key] = value;
   }
-  for (const key of ['durationMs', 'timeoutMs', 'line', 'column', 'attempt', 'chunkIndex', 'chunkCount', 'expectedTotalCents', 'serverTotalCents', 'viewportWidth', 'viewportHeight', 'assetCount']) {
+  for (const key of ['durationMs', 'timeoutMs', 'line', 'column', 'attempt', 'chunkIndex', 'chunkCount', 'expectedTotalCents', 'serverTotalCents', 'viewportWidth', 'viewportHeight', 'assetCount', 'unrecognizedScriptCount']) {
     const value = values[key];
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 86_400_000) result[key] = Math.round(value);
   }
@@ -68,6 +70,13 @@ export function issueDetails(input: unknown): SiteIssue['details'] {
   if (typeof values.assetSources === 'string') {
     result.assetSources = Array.from(new Set(values.assetSources.split('\n')
       .filter(source => /^\/assets\/[A-Za-z0-9_.-]{1,140}\.(?:js|css|mjs)$/.test(source)))).slice(0, 20).join('\n');
+  }
+  const script = safeScriptSource(values);
+  if (values.scriptAttribution === 'browser_source' && script) Object.assign(result, script, { scriptAttribution: 'browser_source' });
+  else if (['unknown', 'integration_call'].includes(String(values.scriptAttribution))) result.scriptAttribution = String(values.scriptAttribution);
+  for (const key of ['scriptInventory', 'scriptLoadEvents']) {
+    const evidence = sanitizeScriptEvidence(values[key]);
+    if (evidence !== undefined) result[key] = evidence;
   }
   return result;
 }

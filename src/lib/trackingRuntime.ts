@@ -1,4 +1,16 @@
 import { isCustomerTrackingAllowed } from './trackingPolicy';
+import { reportPageIssue } from './siteIssueReporter';
+
+function callAnalytics(provider: string, method: string, call: () => void): boolean {
+  try { call(); return true; }
+  catch (error) {
+    // Record the integration boundary, not arguments or an invented source.
+    // Optional analytics must not throw into an order/upload interaction.
+    reportPageIssue('page_error', error, undefined, undefined, undefined, undefined,
+      { phase: 'analytics_call', provider, method });
+    return false;
+  }
+}
 
 declare global {
   interface Window {
@@ -30,8 +42,7 @@ export const ensureGtagQueue = (): boolean => {
 
 export const sendGtag = (...args: unknown[]): boolean => {
   if (!ensureGtagQueue()) return false;
-  window.gtag!(...args);
-  return true;
+  return callAnalytics('google_tag', 'gtag', () => window.gtag!(...args));
 };
 
 export const ensureMetaQueue = (): boolean => {
@@ -62,18 +73,15 @@ export const ensureMetaQueue = (): boolean => {
 
 export const sendMeta = (...args: unknown[]): boolean => {
   if (!ensureMetaQueue()) return false;
-  window.fbq!(...args);
-  return true;
+  return callAnalytics('meta_pixel', 'fbq', () => window.fbq!(...args));
 };
 
 export const sendClarity = (...args: unknown[]): boolean => {
   if (typeof window === 'undefined' || !isCustomerTrackingAllowed() || typeof window.clarity !== 'function') return false;
-  window.clarity(...args);
-  return true;
+  return callAnalytics('clarity', 'clarity', () => window.clarity!(...args));
 };
 
 export const sendLinkedIn = (...args: unknown[]): boolean => {
   if (typeof window === 'undefined' || !isCustomerTrackingAllowed() || typeof window.lintrk !== 'function') return false;
-  window.lintrk(...args);
-  return true;
+  return callAnalytics('linkedin', 'lintrk', () => window.lintrk!(...args));
 };

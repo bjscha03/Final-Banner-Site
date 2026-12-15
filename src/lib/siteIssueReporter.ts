@@ -3,6 +3,7 @@ import { isCurrentDeviceInternal } from './trackingPolicy';
 import { issueDetails, issuePage, type SiteIssueInput, type SiteIssueKind } from './siteIssueSchema';
 import { isChunkLoadFailure, isChunkRecoveryPending, isChunkFailureHandledLocally } from './chunkRecovery';
 import { RouteImportTimeout } from './routeImportRecovery';
+import { describeScriptSource, installScriptDiagnostics, scriptDiagnosticContext } from './scriptDiagnostics';
 
 const QUEUE_KEY = 'bof_issue_queue_v1';
 const SESSION_KEY = 'bof_issue_session_v1';
@@ -134,7 +135,7 @@ export function reportSiteIssue(kind: SiteIssueKind, details: Record<string, unk
       }
     }
     if (sentInWindow >= 10) return;
-    const { breadcrumbs: _breadcrumbs, ...stableDetails } = safeDetails;
+    const { breadcrumbs: _breadcrumbs, scriptInventory: _inventory, scriptLoadEvents: _scriptEvents, unrecognizedScriptCount: _scriptCount, ...stableDetails } = safeDetails;
     const fingerprint = JSON.stringify([kind, page, stableDetails]);
     if (now - (recent.get(fingerprint) || 0) < 5000) return;
     recent.set(fingerprint, now); sentInWindow += 1;
@@ -160,13 +161,27 @@ export function trackUploadIssue(event: string, details?: Record<string, unknown
     reportSiteIssue(event, { ...details, ...(uploadStartedAt ? { durationMs: Date.now() - uploadStartedAt } : {}) });
   }
 }
-export function reportPageIssue(kind: 'page_error' | 'page_crash', error: unknown, source?: string, line?: number, column?: number, componentStack?: string) {
+export function reportPageIssue(kind: 'page_error' | 'page_crash', error: unknown, source?: string, line?: number, column?: number, componentStack?: string,
+  integration?: { provider: string; method: string; phase: 'analytics_call' }) {
   try {
     const err = error instanceof Error ? error : null;
     const errorName = err && ['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'ChunkLoadError'].includes(err.name) ? err.name : 'Error';
-    const frame = (err?.stack || '').match(/(\/assets\/[A-Za-z0-9_.-]+\.js):(\d+):(\d+)/);
-    const sourcePath = source ? new URL(source, window.location.origin).pathname : frame?.[1];
-    reportSiteIssue(kind, { errorMessage: err?.message || (typeof error === 'string' ? error : 'Non-Error rejection'), stack: err?.stack, componentStack, errorName, source: sourcePath, recovery: /^Script error\.?$/.test(err?.message || String(error)) ? 'browser_details_withheld' : undefined, line: line || Number(frame?.[2] || 0), column: column || Number(frame?.[3] || 0),
+    // Inspect the top frame only; a recognized caller further down the stack
+    // must not be promoted to the source of an unknown external/eval failure.
+    const topFrame = (err?.stack || '').split('\n').find(value => /^\s*at\s|@https?:\/\//.test(value));
+    const frame = topFrame && !/https?:\/\/|\beval\b|<anonymous>/.test(topFrame)
+      ? topFrame.match(/(\/assets\/[A-Za-z0-9_.-]+\.js):(\d+):(\d+)/) : undefined;
+    const stackFrame = topFrame && !/\beval\b|<anonymous>/.test(topFrame)
+      ? topFrame.match(/(https?:\/\/[^\s)]+):(\d+):(\d+)/) : undefined;
+    const script = describeScriptSource(source || stackFrame?.[1] || '', window.location.origin);
+    const sourcePath = source
+      ? (isFirstPartyScriptSource(source, window.location.origin) ? new URL(source, window.location.origin).pathname : undefined)
+      : script?.scriptProvider === 'bof' ? script.scriptPath : frame?.[1];
+    reportSiteIssue(kind, { ...integration, ...scriptDiagnosticContext(), ...script,
+      scriptAttribution: script ? 'browser_source' : integration ? 'integration_call' : 'unknown',
+      errorMessage: err?.message || (typeof error === 'string' ? error : 'Non-Error rejection'), stack: err?.stack, componentStack, errorName, source: sourcePath,
+      recovery: /^Script error\.?$/.test(err?.message || String(error)) && !source && !stackFrame ? 'browser_details_withheld' : undefined,
+      line: line || Number(stackFrame?.[2] || frame?.[2] || 0), column: column || Number(stackFrame?.[3] || frame?.[3] || 0),
       ...(isChunkFailureHandledLocally(error) ? { recovery: 'route_retry', recoveryAttempted: true } : {}),
       ...(error instanceof RouteImportTimeout ? { errorName: error.name, phase: 'route_import', stage: error.stage,
         attempt: error.attempt, timeoutMs: error.timeoutMs, durationMs: error.durationMs } : {}),
@@ -185,6 +200,7 @@ export function isFirstPartyScriptSource(source: string, pageOrigin: string, ass
 export function installSiteIssueMonitoring() {
   if (!enabled() || installed) return;
   installed = true;
+  installScriptDiagnostics();
   recordIssueAction('monitor_started');
   document.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target.closest('button,a,[role="button"]') : null;
@@ -225,10 +241,11 @@ export function installSiteIssueMonitoring() {
   window.addEventListener('popstate', () => recordIssueAction('navigation'));
 
   window.addEventListener('error', event => {
-    // Ignore resource events and known third-party sources. Include our public
-    // deploy-pinned JS as first-party; opaque browser errors remain unresolved.
+    // Retain named errors from the integrations used here. An opaque error
+    // remains unknown: inventory/load timing is context, never a guessed source.
     if (!(event instanceof ErrorEvent) || (!event.error && !event.message)) return;
-    if (!isFirstPartyScriptSource(event.filename, window.location.origin)) return;
+    if (!isFirstPartyScriptSource(event.filename, window.location.origin)
+      && !describeScriptSource(event.filename, window.location.origin)) return;
     reportPageIssue('page_error', event.error || event.message, event.filename, event.lineno, event.colno);
   });
   window.addEventListener('unhandledrejection', event => {

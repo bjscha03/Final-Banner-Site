@@ -1,4 +1,5 @@
 import { isCustomerTrackingAllowed } from './trackingPolicy';
+import { recordScriptLoading } from './scriptDiagnostics';
 import {
   ensureGtagQueue,
   ensureMetaQueue,
@@ -34,12 +35,21 @@ let googleTagRetryExhaustedReported = false;
 let googleTagLoadGeneration = 0;
 let googleTagLoadsStopped = false;
 
+const CORS_SCRIPT_IDS = new Set(['botf-google-tag', 'botf-clarity', 'botf-contentsquare', 'botf-linkedin-insight']);
+function configureScript(script: HTMLScriptElement, id: string, src: string) {
+  script.id = id;
+  script.async = true;
+  // These public GET responses permit anonymous CORS. Set BEFORE src for
+  // Safari. Meta lacks ACAO, so retain its existing loading mode.
+  if (CORS_SCRIPT_IDS.has(id)) script.crossOrigin = 'anonymous';
+  script.src = src;
+  recordScriptLoading(script);
+}
+
 const addScriptOnce = (id: string, src: string): void => {
   if (!isCustomerTrackingAllowed() || document.getElementById(id)) return;
   const script = document.createElement('script');
-  script.id = id;
-  script.async = true;
-  script.src = src;
+  configureScript(script, id, src);
   document.head.appendChild(script);
 };
 
@@ -102,9 +112,7 @@ const startGoogleTagLoad = (): void => {
   const attempt = ++googleTagLoadAttempts;
   const generation = ++googleTagLoadGeneration;
   const script = document.createElement('script');
-  script.id = GOOGLE_TAG_SCRIPT_ID;
-  script.async = true;
-  script.src = getGoogleTagSrc(attempt);
+  configureScript(script, GOOGLE_TAG_SCRIPT_ID, getGoogleTagSrc(attempt));
 
   googleTagScript = script;
   googleTagLoadState = 'loading';

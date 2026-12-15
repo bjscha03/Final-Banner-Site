@@ -5,7 +5,9 @@ on:
       - 'src/lib/siteIssue*'
       - 'src/lib/scriptDiagnostics*'
       - 'src/lib/analyticsLoader*'
+      - 'src/lib/trackingRuntime*'
       - 'scripts/audit-landing-scripts.mjs'
+      - 'scripts/script-error-fixture-server.mjs'
       - 'tests/browser/script-error-attribution.playwright.spec.ts'
       - 'playwright.script-errors.config.ts'
       - '.github/workflows/script-error-attribution.yml'
@@ -26,6 +28,8 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - name: Audit public script CORS responses without sending analytics
         run: node scripts/audit-landing-scripts.mjs
+      - name: Verify reporting, privacy, tracking policy and loader regressions
+        run: npx vitest run src/lib/scriptDiagnostics.test.ts src/lib/siteIssueReporter.test.ts src/lib/siteIssueReporter.opaque-report.test.ts src/lib/analyticsLoader.test.ts src/lib/trackingRuntime.test.ts src/lib/trackingPolicy.test.ts
       - run: npx vite build
       - name: Reproduce script error redaction in WebKit and Chromium
         run: npx playwright test --config=playwright.script-errors.config.ts
