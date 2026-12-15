@@ -156,6 +156,12 @@ export function trackUploadIssue(event: string, details?: Record<string, unknown
   recordIssueAction(event);
   if (event === 'upload_start') { uploadStartedAt = Date.now(); return; }
   if (event === 'upload_success') { uploadStartedAt = 0; return; }
+  // Keep the breadcrumb and funnel event for a file rejected by the picker.
+  // A storage 413 or a rejection inside the advertised limit is still an incident.
+  if (event === 'upload_error' && details?.phase === 'validation' && details.status === 413
+    && details.retryable === false && typeof details.fileBytes === 'number'
+    && typeof details.fileLimitBytes === 'number' && details.fileLimitBytes > 0
+    && details.fileBytes > details.fileLimitBytes) return;
   if (event === 'upload_error' || event === 'upload_timeout' || event === 'upload_preview_error') {
     reportSiteIssue(event, { ...details, ...(uploadStartedAt ? { durationMs: Date.now() - uploadStartedAt } : {}) });
   }

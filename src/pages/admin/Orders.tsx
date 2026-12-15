@@ -1202,6 +1202,9 @@ const AdminOrders: React.FC = () => {
                     Customers
                   </a>
                 </TabsTrigger>
+                <TabsTrigger value="sales-tax" className="flex items-center gap-2 min-w-0" asChild>
+                  <a href="/admin/sales-tax"><FileText className="h-4 w-4" />Sales Tax</a>
+                </TabsTrigger>
                 <TabsTrigger value="email-templates" className="flex items-center gap-2 min-w-0" asChild>
                   <a href="/admin/email-templates">
                     <Mail className="h-4 w-4" />

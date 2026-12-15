@@ -1,6 +1,7 @@
 import type { ArtworkManifest } from '@/types/artwork';
 import { withUploadDeadline } from './uploadDeadline';
 
+export const ARTWORK_ACCEPT = 'image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf';
 export const MAX_ARTWORK_MB = 300;
 export const MAX_ARTWORK_BYTES = MAX_ARTWORK_MB * 1024 * 1024;
 export const CLOUDINARY_ARTWORK_BYTES = 20 * 1024 * 1024;
