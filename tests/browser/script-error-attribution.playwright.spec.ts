@@ -39,6 +39,7 @@ for (const [name, crossOrigin, cors] of [
 // Every request, including report POSTs and analytics beacons, stays in this fixture.
 async function storefront(page: import('@playwright/test').Page, mode: 'google' | 'meta' | 'healthy' | 'guard' | 'snapshot') {
   const reports: any[] = [];
+  await page.routeWebSocket('**/*', socket => socket.close());
   await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => false }));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());

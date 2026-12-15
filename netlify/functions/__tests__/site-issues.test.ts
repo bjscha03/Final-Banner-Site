@@ -214,3 +214,16 @@ it('archives only the verified external bridge signature and retains the full re
     { ...event, details: { errorMessage: 'Object Not Found Matching Id:2 in our cart' } },
   ]) expect(isOpenCustomerIssue(normalizeReport(altered, 'Chrome/152', 'deploy-test')!)).toBe(true);
 });
+
+it('persists named script attribution and sanitized lifecycle evidence through the admin API', async () => {
+  const source = { scriptProvider: 'clarity', scriptHost: 'scripts.clarity.ms', scriptPath: '/0.8.59/clarity.js' };
+  const payload = { ...body(), kind: 'page_error', details: { ...source, scriptAttribution: 'browser_source', line: 2, column: 7,
+    scriptInventory: JSON.stringify([{ ...source, state: 'loaded', cors: 'anonymous', cookie: 'private' }]),
+    scriptLoadEvents: JSON.stringify([{ ...source, state: 'loaded', cors: 'anonymous', ageMs: 123 }]),
+  } };
+  expect((await report(request('POST', payload), context)).status).toBe(202);
+  const history = await (await admin(request('GET', undefined, { authorization: 'test-token' }), context)).json();
+  expect(history.issues[0].details).toMatchObject({ ...source, scriptAttribution: 'browser_source', line: 2, column: 7 });
+  expect(JSON.parse(history.issues[0].details.scriptLoadEvents)[0]).toMatchObject({ ...source, ageMs: 123 });
+  expect(JSON.stringify(history.issues[0])).not.toContain('private');
+});
