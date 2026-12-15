@@ -20,9 +20,9 @@ export function createHandler(connect = neon, clock = () => new Date()) {
     try {
       const sql = connect(url);
       const generatedAt = clock();
-      const historyRows = await sql.query(SALES_TAX_HISTORY_QUERY, []);
+      const historyRows = await sql(SALES_TAX_HISTORY_QUERY, []);
       const history = buildSalesTaxHistory(historyRows[0], year, generatedAt);
-      const rows = await sql.query(SALES_TAX_QUERY, [year]);
+      const rows = await sql(SALES_TAX_QUERY, [year]);
       const report = { ...buildSalesTaxReport(rows, year, generatedAt), history };
       if (params.format === 'csv') return { statusCode: 200,
         headers: { ...headers, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bof-sales-tax-${year}.csv"` },
