@@ -159,6 +159,11 @@ async function claimNew20(sql, order) {
 async function claimStoredCode(sql, order, code) {
   const [coupon]=await sql`SELECT campaign FROM discount_codes WHERE UPPER(code)=${code}`;
   const outreach=require('./outreach-business-promotion.cjs');
+  if(coupon?.campaign===outreach.SCHOOL_CAMPAIGN) {
+    return await outreach.claimSchoolCode(sql,order,code)
+      ? {ok:true,claimed:true,kind:'school_season'}
+      : conflict('DISCOUNT_RESERVATION_CONFLICT','This school code is unavailable or has expired.',code);
+  }
   if(coupon?.campaign===outreach.CAMPAIGN) {
     return await outreach.claimBusinessCode(sql,order,code)
       ? {ok:true,claimed:true,kind:'stored'}
@@ -326,25 +331,30 @@ async function completePaymentDiscount(sql, order) {
     return { ok: true, kind: code ? 'not_stored' : 'none' };
   }
 
+  const outreach = require('./outreach-business-promotion.cjs');
   const completed = await sql`
     UPDATE discount_codes
-       SET used = TRUE,
-           used_at = COALESCE(used_at, NOW()),
-           used_by_user_id = COALESCE(used_by_user_id, ${order.user_id || null}::uuid),
+       SET used = CASE WHEN campaign = ${outreach.SCHOOL_CAMPAIGN} THEN used ELSE TRUE END,
+           used_at = COALESCE(used_at, CASE WHEN campaign = ${outreach.SCHOOL_CAMPAIGN} THEN NULL ELSE NOW() END),
+           used_by_user_id = COALESCE(used_by_user_id, CASE WHEN campaign = ${outreach.SCHOOL_CAMPAIGN} THEN NULL ELSE ${order.user_id || null}::uuid END),
            used_by_email = CASE
+             WHEN campaign = ${outreach.SCHOOL_CAMPAIGN} THEN used_by_email
              WHEN ${order.email || null}::text IS NULL THEN used_by_email
              WHEN COALESCE(used_by_email, ARRAY[]::text[]) @> ARRAY[${order.email || null}::text]
                THEN used_by_email
              ELSE COALESCE(used_by_email, ARRAY[]::text[]) || ARRAY[${order.email || null}::text]
            END,
-           order_id = COALESCE(order_id, ${order.id}),
-           updated_at = NOW()
+           order_id = COALESCE(order_id, CASE WHEN campaign = ${outreach.SCHOOL_CAMPAIGN} THEN NULL ELSE ${order.id}::uuid END),
+           updated_at = CASE WHEN campaign = ${outreach.SCHOOL_CAMPAIGN} THEN updated_at ELSE NOW() END
      WHERE UPPER(code) = ${code}
-       AND (order_id IS NULL OR order_id = ${order.id})
+       AND (campaign = ${outreach.SCHOOL_CAMPAIGN} OR order_id IS NULL OR order_id = ${order.id})
     RETURNING code, cart_id, campaign
   `;
   if (completed.length) {
-    const outreach = require('./outreach-business-promotion.cjs');
+    if (completed[0].campaign === outreach.SCHOOL_CAMPAIGN) {
+      return await outreach.recordSchoolRedemption(sql,order,code)
+        ? {ok:true,kind:'school_season'} : {ok:false,code:'DISCOUNT_COMPLETION_CONFLICT'};
+    }
     if (completed[0].campaign === outreach.CAMPAIGN) {
       await outreach.recordBusinessRedemption(sql, order);
     }

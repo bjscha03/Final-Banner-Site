@@ -234,6 +234,10 @@ async function validateDiscountForCheckout({
 
   const discount = rows[0];
   const outreach = require('./outreach-business-promotion.cjs');
+  if (discount.campaign === outreach.SCHOOL_CAMPAIGN) {
+    if (!await outreach.validateSchoolCode(sql,discount,now)) return invalidResult('This school code is unavailable or has expired');
+    return validResult(storedDiscountFromRow(discount,false));
+  }
   if (discount.campaign === outreach.CAMPAIGN
       && !await outreach.validateIssuedBusinessCode(sql, discount)) {
     return invalidResult('This business code has not been issued or is no longer available');

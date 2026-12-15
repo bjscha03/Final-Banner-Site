@@ -1,3 +1,4 @@
+import {campaignAllowed} from './schools-policy.mjs';
 import { checkDispatchConversation } from './dispatch-safety.mjs';
 import { renderSalesEmail } from './email-design.mjs';
 import { validTeamOffer } from './team-offer.mjs';
@@ -46,14 +47,15 @@ export async function dispatch(
   // Preserve their records; never select them for autonomous delivery.
   // Legacy draft bodies remain excluded during isolated recovery.
   const queued =
-    await sql`SELECT * FROM daniel_sales.messages WHERE status='queued' AND due_at<=now() AND kind IN ('intro','followup') AND NOT ${settings.cold_outreach_paused===true} AND (${settings.required_draft_contract || null}::text IS NULL OR ai_metadata->>'generation_contract'=${settings.required_draft_contract || null}) ORDER BY due_at,id LIMIT 25`;
+    await sql`SELECT * FROM daniel_sales.messages WHERE status='queued' AND due_at<=now() AND kind IN ('intro','followup') AND NOT ${settings.cold_outreach_paused===true} AND (${settings.required_draft_contract || null}::text IS NULL OR ai_metadata->>'generation_contract'=${settings.required_draft_contract || null}) AND (${settings.outreach_scope==='schools_only'}=false OR EXISTS (SELECT 1 FROM daniel_sales.contacts school_c JOIN daniel_sales.accounts school_a ON school_a.id=school_c.account_id WHERE school_c.id=messages.contact_id AND school_a.outreach_campaign='schools-2027' AND lower(btrim(school_a.segment))='education')) ORDER BY due_at,id LIMIT 25`;
   for (const item of queued) {
     if(!sendKindAllowed(settings,item.kind)) {held++;continue;}
     const recovery=recoveryEligibility(item,settings,knowledge);
     if(!recovery.ok) {held++;continue;}
     const [c] =
-      await sql`SELECT c.*,a.segment,a.team_offer FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${item.contact_id}`;
+      await sql`SELECT c.*,a.segment,a.team_offer,a.outreach_campaign FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${item.contact_id}`;
     if (!c) continue;
+    if(!campaignAllowed(settings,c)) {held++;continue;}
     if (item.ai_metadata?.team_offer && (!validTeamOffer(item.ai_metadata.team_offer, env) || item.ai_metadata.team_offer.code !== c.team_offer?.code)) { held++; continue; }
     if (gmailTest && !gmailTestRecipients(env).includes(c.email.toLowerCase())) {
       held++;
@@ -118,7 +120,7 @@ export async function dispatch(
       const currentSettings=freshSettings || {paused:true};
       const claimedRecovery=recoveryEligibility(m,currentSettings,knowledge);
       const [valid] =
-        await sql`SELECT c.id FROM daniel_sales.contacts c WHERE c.id=${c.id} AND c.suppressed_at IS NULL AND NOT EXISTS(SELECT 1 FROM daniel_sales.suppressions x WHERE x.email IN (lower(c.email),lower(${recipient}))) AND ${m.kind} IN ('intro','followup') AND EXISTS(SELECT 1 FROM daniel_sales.settings s WHERE s.id=1 AND s.paused=false AND s.cold_outreach_paused=false AND s.auto_reply=false AND s.reply_mode='manual_only' AND ((${m.kind}='intro' AND s.auto_prospect=true) OR (${m.kind}='followup' AND s.auto_followup=true)) AND (s.required_draft_contract IS NULL OR (s.required_draft_contract=${m.ai_metadata?.generation_contract || null} AND ${m.ai_metadata?.knowledge_version || null}=(SELECT version FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1)))) AND NOT EXISTS(SELECT 1 FROM daniel_sales.contacts p WHERE p.account_id=c.account_id AND p.replied_at IS NOT NULL) AND extract(isodow FROM clock_timestamp() AT TIME ZONE 'America/New_York')<=5 AND (clock_timestamp() AT TIME ZONE 'America/New_York')::time>=time '08:00' AND (clock_timestamp() AT TIME ZONE 'America/New_York')::time<time '20:00'`;
+        await sql`SELECT c.id FROM daniel_sales.contacts c WHERE c.id=${c.id} AND c.suppressed_at IS NULL AND NOT EXISTS(SELECT 1 FROM daniel_sales.suppressions x WHERE x.email IN (lower(c.email),lower(${recipient}))) AND ${m.kind} IN ('intro','followup') AND EXISTS(SELECT 1 FROM daniel_sales.settings s WHERE s.id=1 AND s.paused=false AND s.cold_outreach_paused=false AND s.auto_reply=false AND s.reply_mode='manual_only' AND (s.outreach_scope<>'schools_only' OR EXISTS (SELECT 1 FROM daniel_sales.accounts a WHERE a.id=c.account_id AND a.outreach_campaign='schools-2027' AND lower(btrim(a.segment))='education')) AND ((${m.kind}='intro' AND (s.auto_prospect=true OR (s.outreach_scope='schools_only' AND s.schools_intro_enabled=true))) OR (${m.kind}='followup' AND s.auto_followup=true)) AND (s.required_draft_contract IS NULL OR (s.required_draft_contract=${m.ai_metadata?.generation_contract || null} AND ${m.ai_metadata?.knowledge_version || null}=(SELECT version FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1)))) AND NOT EXISTS(SELECT 1 FROM daniel_sales.contacts p WHERE p.account_id=c.account_id AND p.replied_at IS NOT NULL) AND extract(isodow FROM clock_timestamp() AT TIME ZONE 'America/New_York')<=5 AND (clock_timestamp() AT TIME ZONE 'America/New_York')::time>=time '08:00' AND (clock_timestamp() AT TIME ZONE 'America/New_York')::time<time '20:00'`;
       if (m.kind==='reply' || m.kind!==item.kind || !sendKindAllowed(currentSettings,m.kind) || currentSettings.auto_reply!==false || !valid || !claimedRecovery.ok) {
         await sql.transaction([
           sql`UPDATE daniel_sales.messages SET status='blocked',error='Manual-only reply policy, outbound controls, window, suppression or conversation changed before dispatch',lease_until=NULL,updated_at=now() WHERE id=${m.id} AND status='sending'`,

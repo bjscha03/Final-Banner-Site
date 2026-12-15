@@ -33,7 +33,7 @@ async function setClock(t,value){t.mock.timers.setTime(+new Date(value));await f
 async function prior(p){const m=await saveDraft(sql,{contact_id:p.contact_id,kind:'intro',subject:'Reusable event entrance banner',body:'Previous actual fixture invitation'},'test');await sql`UPDATE daniel_sales.messages SET status='simulated',thread_key=${'fixture-'+p.contact_id},rfc_message_id=${'<parent-'+p.contact_id+'@test>'},updated_at='2026-10-01' WHERE id=${m.id}`;return m;}
 
 test('acceptance: migration is registered and exposes manual replies, independent bumps, 25/15 and 15-minute discovery',async()=>{
- assert.equal(MIGRATION_FILES.at(-1),'007_prospecting_only_ramp.sql');
+ assert.equal(MIGRATION_FILES.at(-1),'008_schools_campaign.sql');
  const s=await settings(),snapshot=controlsSnapshot(s);
  assert.equal(configurationReady(s),true);assert.equal(s.auto_reply,false);assert.equal(s.reply_mode,'manual_only');assert.equal(s.auto_followup,true);
  assert.equal(snapshot.introDailyLimit,25);assert.equal(snapshot.followupDailyLimit,15);assert.equal(snapshot.discoveryIntervalMinutes,15);assert.equal(snapshot.discoveryDailyLimit,48);

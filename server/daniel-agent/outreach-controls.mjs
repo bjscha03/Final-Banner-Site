@@ -1,3 +1,4 @@
+import {schoolIntroductionsEnabled} from './schools-policy.mjs';
 export const OUTREACH_CEILINGS=Object.freeze({intro:25,followup:15});
 export const REPLY_MODE='manual_only';
 export const SEND_SLOT_MINUTES=15;
@@ -18,7 +19,7 @@ export function configurationReady(settings={}){
 }
 export function automationEnabled(settings={},kind){
  if(settings.paused||settings.cold_outreach_paused)return false;
- if(kind==='intro')return settings.auto_prospect===true;
+ if(kind==='intro')return settings.auto_prospect===true || schoolIntroductionsEnabled(settings);
  if(kind==='followup')return settings.auto_followup===true;
  return false;
 }
@@ -46,5 +47,5 @@ export function discoveryLimit(settings={}){
 }
 export function controlsSnapshot(settings={}){
  const configured=configurationReady(settings);
- return {configurationReady:configured,paused:settings.paused===true,coldOutreachPaused:settings.cold_outreach_paused===true,autoReply:settings.auto_reply===true,replyMode:settings.reply_mode || null,enforcedReplyMode:REPLY_MODE,autoFollowup:settings.auto_followup===true,autoProspect:settings.auto_prospect===true,introDailyLimit:configured?dailyLimit(settings,'intro'):null,followupDailyLimit:configured?dailyLimit(settings,'followup'):null,outreachPacingEnabled:settings.outreach_pacing_enabled===true,sendSlotMinutes:SEND_SLOT_MINUTES,discoveryIntervalMinutes:configured?discoveryInterval(settings):null,discoveryDailyLimit:configured?discoveryLimit(settings):null,requiredDraftContract:settings.required_draft_contract || null};
+ return {configurationReady:configured,paused:settings.paused===true,coldOutreachPaused:settings.cold_outreach_paused===true,autoReply:settings.auto_reply===true,replyMode:settings.reply_mode || null,enforcedReplyMode:REPLY_MODE,autoFollowup:settings.auto_followup===true,autoProspect:settings.auto_prospect===true,outreachScope:settings.outreach_scope || 'all',schoolsIntroEnabled:settings.schools_intro_enabled===true,introDailyLimit:configured?dailyLimit(settings,'intro'):null,followupDailyLimit:configured?dailyLimit(settings,'followup'):null,outreachPacingEnabled:settings.outreach_pacing_enabled===true,sendSlotMinutes:SEND_SLOT_MINUTES,discoveryIntervalMinutes:configured?discoveryInterval(settings):null,discoveryDailyLimit:configured?discoveryLimit(settings):null,requiredDraftContract:settings.required_draft_contract || null};
 }

@@ -10,8 +10,8 @@ export async function createProspect(sql, input, actor) {
     cid = randomUUID(),
     oid = randomUUID();
   await sql.transaction([
-    sql`INSERT INTO daniel_sales.accounts(id,name,website,segment,location_count,source_url,notes) VALUES(${aid},${p.name},${p.website},${p.segment},${p.location_count},${p.source_url},${p.notes})`,
-    sql`INSERT INTO daniel_sales.contacts(id,account_id,name,role,email,verified_source_url) VALUES(${cid},${aid},${p.contact_name},${p.role},${p.email},${p.source_url})`,
+    sql`INSERT INTO daniel_sales.accounts(id,name,website,segment,location_count,source_url,notes,outreach_campaign) VALUES(${aid},${p.name},${p.website},${p.segment},${p.location_count},${p.source_url},${p.notes},${p.outreach_campaign})`,
+    sql`INSERT INTO daniel_sales.contacts(id,account_id,name,role,email,verified_source_url,research) VALUES(${cid},${aid},${p.contact_name},${p.role},${p.email},${p.source_url},${JSON.stringify(p.outreach_campaign ? {requires_revalidation:true} : {})}::jsonb)`,
     sql`INSERT INTO daniel_sales.opportunities(id,account_id,next_action,next_action_at) VALUES(${oid},${aid},${p.next_action},${p.next_action_at})`,
     sql`INSERT INTO daniel_sales.audit_events(entity_type,entity_id,event_type,actor,metadata_json) VALUES('account',${aid},'prospect_created',${actor},${JSON.stringify({ source: p.source_url })}::jsonb)`,
   ]);

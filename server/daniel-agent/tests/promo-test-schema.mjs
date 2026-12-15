@@ -17,4 +17,6 @@ export async function installPromoFixture(db) {
       max_discount_amount_cents integer,activated_at timestamptz);
   `);
   await db.exec(await fs.readFile(new URL('../../../migrations/049_outreach_business_codes.sql',import.meta.url),'utf8'));
+  const schoolSchema=await fs.readFile(new URL('../../../migrations/051_school_season_codes.sql',import.meta.url),'utf8');
+  await db.exec(schoolSchema.replace(/\bnow\s*\(\s*\)/gi,'daniel_test.clock_now()'));
 }

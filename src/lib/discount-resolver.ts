@@ -209,7 +209,7 @@ export function getPromoDiscountSubtotalCents(
   if (!promoDiscount) return automaticSubtotalCents;
 
   if (promoDiscount.discountScope === 'banner_lines') {
-    if (promoDiscount.campaign !== 'louisville-neighbors-25-v1' || Number(promoDiscount.discountPercentage) !== 25) return 0;
+    if (!['louisville-neighbors-25-v1', 'daniel-schools-25-2027'].includes(promoDiscount.campaign || '') || Number(promoDiscount.discountPercentage) !== 25) return 0;
     return items.reduce((sum, item) => item.product_type === 'banner' ? sum + normalizedCents(item.line_total_cents) : sum, 0);
   }
 

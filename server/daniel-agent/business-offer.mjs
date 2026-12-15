@@ -1,3 +1,4 @@
+import {schoolCampaignAccount} from './schools-policy.mjs';
 import { neon } from '@neondatabase/serverless';
 import promotion from '../../netlify/functions/_shared/outreach-business-promotion.cjs';
 import { offerText as legacyOfferText } from './team-offer.mjs';
@@ -14,22 +15,25 @@ export function businessOfferBody(message, offer) {
   if (!offer || offer.status!=='issued' || !/^[A-Z0-9]+$/.test(offer.code)) throw Error('An issued business offer is required');
   let body=String(message.body);
   // Retain reviewed copy byte-for-byte except an exact obsolete server offer.
-  // Never add the old unlimited/sitewide claims to the new first-banner line.
+  // Never add the old unlimited/sitewide claims to the current school/business offer.
   if(message.ai_metadata?.team_offer?.code) body=body.replace(legacyOfferText(message.ai_metadata.team_offer.code),'').trim();
   body=body.replace(/^Your code: [A-Z0-9]+ — 25% off your first banner\.$/gm,'').trim();
-  return body+'\n\n'+promotion.offerText(offer.code);
+  body=body.replace(/^Your school code: [A-Z0-9]+ — .*$/gm,'').trim();
+  return body+'\n\n'+(offer.offer_type==='school' ? promotion.schoolOfferText(offer.code) : promotion.offerText(offer.code));
 }
 
 export async function prepareBusinessOffer(sql, message, {env=environment(),promoSql}={}) {
   if(!['intro','followup'].includes(message.kind)) return message;
-  const [contact]=await sql`SELECT c.id,c.account_id,a.name AS company FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${message.contact_id}`;
+  const [contact]=await sql`SELECT c.id,c.account_id,a.name AS company,a.segment,a.outreach_campaign FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${message.contact_id}`;
   if(!contact) throw Error('Business offer contact is missing');
+  const [settings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+  if(settings?.outreach_scope==='schools_only' && !schoolCampaignAccount(contact)) throw Object.assign(Error('Custom introduction codes are restricted to the schools campaign. Non-school offers remain shared-code/manual after a confirmed reply.'),{code:'SCHOOL_CAMPAIGN_REQUIRED'});
   let offer;
   try {
     if(!String(contact.company || '').toUpperCase().replace(/[^A-Z0-9]/g,'')) {
       throw Object.assign(Error('Business name cannot form an offer code'),{code:'BUSINESS_OFFER_UNAVAILABLE'});
     }
-    offer=await promotion.issueBusinessCode(promoSql || promotionDatabase(env),{
+    offer=await (schoolCampaignAccount(contact) ? promotion.issueSchoolCode : promotion.issueBusinessCode)(promoSql || promotionDatabase(env),{
       accountId:contact.account_id,contactId:contact.id,businessName:contact.company,
     });
   } catch(error) {
