@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
+import { neonConfig } from '@neondatabase/serverless';
 import { SALES_TAX_QUERY, SALES_TAX_HISTORY_QUERY, buildSalesTaxHistory, buildSalesTaxReport, salesTaxCsv, parseTaxYear } from '../_shared/sales-tax-report.mjs';
 import { createHandler } from '../admin-sales-tax.mjs';
 import auth from '../_shared/server-auth.cjs';
@@ -113,7 +114,7 @@ test('endpoint requires verified admin for JSON and CSV; validates before DB; fa
   process.env.NETLIFY_DATABASE_URL = 'postgres://fixture.invalid/test';
   try {
     let calls = 0;
-    const handler = createHandler(() => ({ query: async (sql, params) => { calls++; if (sql === SALES_TAX_HISTORY_QUERY) { assert.deepEqual(params, []); return [{ first_order_month: '2025-10', latest_order_month: '2026-12' }]; } assert.equal(sql, SALES_TAX_QUERY); assert.deepEqual(params, [2027]); return [grouped()]; } }), now);
+    const handler = createHandler(() => async (sql, params) => { calls++; if (sql === SALES_TAX_HISTORY_QUERY) { assert.deepEqual(params, []); return [{ first_order_month: '2025-10', latest_order_month: '2026-12' }]; } assert.equal(sql, SALES_TAX_QUERY); assert.deepEqual(params, [2027]); return [grouped()]; }, now);
     const event = { httpMethod: 'GET', headers: {}, queryStringParameters: {} };
     for (const query of [{}, { format: 'csv' }]) assert.equal((await handler({ ...event, queryStringParameters: query })).statusCode, 401);
     const customer = auth.createSessionToken({ id: 'customer', is_admin: false });
@@ -132,7 +133,7 @@ test('endpoint requires verified admin for JSON and CSV; validates before DB; fa
     assert.equal(csv.statusCode, 200);
     assert.match(csv.headers['Content-Type'], /text\/csv/);
     assert.match(csv.headers['Content-Disposition'], /bof-sales-tax-2027.csv/);
-    const failed = await createHandler(() => ({ query: async () => { throw new Error('private database details'); } }))(event);
+    const failed = await createHandler(() => async () => { throw new Error('private database details'); })(event);
     assert.equal(failed.statusCode, 500);
     assert.doesNotMatch(failed.body, /private database details/);
     assert.equal(JSON.parse(failed.body).months, undefined);
@@ -190,10 +191,10 @@ test('authenticated endpoint applies the selected year to JSON, query parameters
   try {
     const token = auth.createSessionToken({ id: 'admin', is_admin: true });
     for (const year of [2025, 2026, 2027, 2028, 2030]) {
-      const handler = createHandler(() => ({ query: async (sql, params) => {
+      const handler = createHandler(() => async (sql, params) => {
         if (sql === SALES_TAX_HISTORY_QUERY) return [{ first_order_month: '2025-10', latest_order_month: '2026-12' }];
         assert.deepEqual(params, [year]); return [grouped({ month: 10, tax_collected_cents: 123 })];
-      } }), now);
+      }, now);
       const event = { httpMethod: 'GET', headers: { authorization: `Bearer ${token}` }, queryStringParameters: { year: String(year) } };
       const json = JSON.parse((await handler(event)).body);
       assert.equal(json.year, year);
@@ -208,5 +209,68 @@ test('authenticated endpoint applies the selected year to JSON, query parameters
   } finally {
     if (saved.secret === undefined) delete process.env.AUTH_SESSION_SECRET; else process.env.AUTH_SESSION_SECRET = saved.secret;
     if (saved.url === undefined) delete process.env.NETLIFY_DATABASE_URL; else process.env.NETLIFY_DATABASE_URL = saved.url;
+  }
+});
+
+
+test('installed Neon HTTP driver returns complete history, monthly reports and CSV from production-shaped rows', async () => {
+  const saved = { secret: process.env.AUTH_SESSION_SECRET, url: process.env.NETLIFY_DATABASE_URL, fetch: neonConfig.fetchFunction };
+  const db = new PGlite();
+  process.env.AUTH_SESSION_SECRET = 'sales-tax-real-driver-test';
+  process.env.NETLIFY_DATABASE_URL = 'postgresql://fixture:fixture@fixture.invalid/test';
+  const queries = [];
+  try {
+    // Production uses timestamptz and has nullable status/payment/test/discount
+    // fields. These are synthetic amounts, not copies of customer records.
+    await db.exec(`CREATE TABLE orders (id uuid PRIMARY KEY, created_at timestamptz, status varchar,
+      subtotal_cents integer NOT NULL, total_cents integer NOT NULL, tax_cents integer NOT NULL,
+      applied_discount_cents integer, partial_refund_cents integer NOT NULL DEFAULT 0,
+      partial_refund_tax_cents integer NOT NULL DEFAULT 0, is_test_order boolean, payment_method text,
+      paypal_capture_id text, payment_reconciliation_status text);
+      INSERT INTO orders (id, created_at, status, subtotal_cents, total_cents, tax_cents) VALUES
+        ('00000000-0000-4000-8000-000000000001', '2025-10-01T04:00:00Z', 'paid', 10, 11, 1),
+        ('00000000-0000-4000-8000-000000000002', '2026-12-14T16:00:00Z', 'shipped', 10000, 10601, 601),
+        ('00000000-0000-4000-8000-000000000003', NULL, 'paid', 10000, 10601, 601);
+      UPDATE orders SET partial_refund_cents = 106, partial_refund_tax_cents = 6
+        WHERE id = '00000000-0000-4000-8000-000000000002';`);
+    // Keep the actual installed Neon factory/query implementation. Only its
+    // HTTP transport is local: execute the exact SQL against real PostgreSQL
+    // semantics, then serialize the Neon wire response (text cells + OIDs).
+    neonConfig.fetchFunction = async (_url, options) => {
+      const { query, params } = JSON.parse(options.body);
+      queries.push({ query, params });
+      assert.ok([SALES_TAX_HISTORY_QUERY, SALES_TAX_QUERY].includes(query));
+      const result = await db.query(query, params);
+      return new Response(JSON.stringify({ command: 'SELECT', fields: result.fields,
+        rowCount: result.rows.length,
+        rows: result.rows.map(row => result.fields.map(field => row[field.name] == null ? null : String(row[field.name]))),
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const handler = createHandler(undefined, () => new Date('2026-12-15T01:30:00Z'));
+    const headers = { authorization: `Bearer ${auth.createSessionToken({ id: 'admin', is_admin: true })}` };
+    for (const [year, count, tax] of [[2025, 1, 1], [2026, 1, 595], [2027, 0, 0], [2028, 0, 0]]) {
+      const event = { httpMethod: 'GET', headers, queryStringParameters: { year: String(year) } };
+      const response = await handler(event);
+      assert.equal(response.statusCode, 200, response.body);
+      const report = JSON.parse(response.body);
+      assert.deepEqual(report.history.years, [2025, 2026, 2027, 2028]);
+      assert.equal(report.history.firstOrderMonth, '2025-10');
+      assert.equal(report.history.latestOrderMonth, '2026-12');
+      assert.equal(report.months.length, 12);
+      assert.equal(report.total.orderCount, count);
+      assert.equal(report.total.taxCollectedCents, tax);
+      const csv = await handler({ ...event, queryStringParameters: { ...event.queryStringParameters, format: 'csv' } });
+      assert.equal(csv.statusCode, 200, csv.body);
+      assert.equal(csv.body, salesTaxCsv(report));
+      assert.match(csv.headers['Content-Disposition'], new RegExp(`bof-sales-tax-${year}.csv`));
+    }
+    assert.equal(queries.length, 16); // history + report, JSON + CSV, four years
+    assert.deepEqual(queries.filter(({ query }) => query === SALES_TAX_QUERY).map(({ params }) => params),
+      [['2025'], ['2025'], ['2026'], ['2026'], ['2027'], ['2027'], ['2028'], ['2028']]);
+  } finally {
+    neonConfig.fetchFunction = saved.fetch;
+    if (saved.secret === undefined) delete process.env.AUTH_SESSION_SECRET; else process.env.AUTH_SESSION_SECRET = saved.secret;
+    if (saved.url === undefined) delete process.env.NETLIFY_DATABASE_URL; else process.env.NETLIFY_DATABASE_URL = saved.url;
+    await db.close();
   }
 });
