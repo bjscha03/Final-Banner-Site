@@ -4,6 +4,14 @@ import { PGlite } from '@electric-sql/pglite';
 import { SALES_TAX_QUERY, SALES_TAX_HISTORY_QUERY, buildSalesTaxHistory, buildSalesTaxReport, salesTaxCsv, parseTaxYear } from '../_shared/sales-tax-report.mjs';
 import { createHandler } from '../admin-sales-tax.mjs';
 import auth from '../_shared/server-auth.cjs';
+import { fileURLToPath } from 'node:url';
+import { listFunction } from '@netlify/zip-it-and-ship-it';
+
+test('Netlify classifies the deployed entrypoint as modern API v2, not Lambda compatibility', async () => {
+  const entry = fileURLToPath(new URL('../admin-sales-tax.mjs', import.meta.url));
+  const result = await listFunction(entry, { parseISC: true });
+  assert.equal(result.runtimeAPIVersion, 2);
+});
 
 const now = () => new Date('2027-03-15T16:00:00Z');
 const grouped = (overrides = {}) => ({ month: 1, order_count: '1', gross_sales_cents: '10000', taxable_sales_cents: '8000', tax_collected_cents: '480', invalid_order_count: '0', ...overrides });

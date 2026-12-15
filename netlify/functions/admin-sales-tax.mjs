@@ -34,5 +34,7 @@ export function createHandler(connect = neon, clock = () => new Date()) {
     }
   };
 }
-export const handler = createHandler();
+// A named `handler` export makes Netlify select Lambda compatibility mode,
+// even alongside a modern default export, reintroducing the 4 KB env limit.
+const handler = createHandler();
 export default withLambda(handler);
