@@ -15,6 +15,23 @@ import payments from '../../netlify/functions/_shared/payment-discount-reservati
 import totals from '../../netlify/functions/_shared/checkoutTotals.cjs';
 
 const fixtureInput = (patch={}) => ({name:'Lincoln High School',website:'https://example.test',source_url:'https://example.test/contact',contact_name:'School office',email:randomUUID()+'@example.test',segment:'Education',outreach_campaign:'schools-2027',...patch});
+test('school banner scope coexists with 041 scopes but is unavailable to unrelated or null campaigns',async()=>{
+ const f=await createTestDatabase();
+ try {
+  const insert=(scope,campaign)=>f.db.query(
+    "INSERT INTO discount_codes(code,discount_percentage,expires_at,discount_scope,campaign) VALUES($1,25,'2027-07-01 04:00Z',$2,$3)",
+    [randomUUID(),scope,campaign]);
+  await insert('order',null);
+  await insert('recovery_qualifying_banner_lines','abandoned_cart_large_banner_25');
+  for(const campaign of [null,'daniel-business-25-v1','another-campaign']){
+   await assert.rejects(insert('banner_lines',campaign),{code:'23514'});
+  }
+  await assert.rejects(insert('unknown',promotion.SCHOOL_CAMPAIGN),{code:'23514'});
+  const offer=await promotion.issueSchoolCode(f.sql,{accountId:randomUUID(),contactId:randomUUID(),businessName:'Fixture School'});
+  const [row]=await f.sql`SELECT campaign,discount_scope FROM discount_codes WHERE code=${offer.code}`;
+  assert.deepEqual(row,{campaign:promotion.SCHOOL_CAMPAIGN,discount_scope:'banner_lines'});
+ }finally{await f.close();}
+});
 async function controls(sql,paused=true) { await sql`UPDATE daniel_sales.settings SET paused=${paused},auto_prospect=false,auto_followup=false,schools_intro_enabled=true,outreach_scope='schools_only' WHERE id=1`;return (await sql`SELECT * FROM daniel_sales.settings WHERE id=1`)[0]; }
 
 test('Gmail reads retry transient 502 twice and recover, while sends and permanent 403 errors are never retried',async()=>{
