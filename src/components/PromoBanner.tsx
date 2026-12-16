@@ -13,8 +13,31 @@ export const isLaborDayShippingNoticeActive = (now = Date.now()): boolean => (
   now >= LABOR_DAY_NOTICE_START && now < LABOR_DAY_NOTICE_END
 );
 
+const HOLIDAY_DELIVERY_NOTICE_START = Date.parse('2026-12-15T05:00:00Z');
+const HOLIDAY_DELIVERY_NOTICE_END = Date.parse('2027-01-06T05:00:00Z');
+
+export const isHolidayDeliveryNoticeActive = (now = Date.now()): boolean => (
+  now >= HOLIDAY_DELIVERY_NOTICE_START && now < HOLIDAY_DELIVERY_NOTICE_END
+);
+
 const PromoBanner: React.FC<PromoBannerProps> = ({ showStandardPromo = false }) => {
   const thanksgiving = useThanksgivingSchedule();
+  if (isHolidayDeliveryNoticeActive()) {
+    return (
+      <aside
+        aria-label="Holiday delivery schedule"
+        className="relative z-[60] border-b border-[#0b3d20] bg-[#14532d] text-white"
+      >
+        <div className="mx-auto flex max-w-[1740px] flex-wrap items-center justify-center gap-x-2 gap-y-1 px-3 py-2.5 text-center text-sm leading-snug sm:gap-x-3 sm:px-6 sm:text-base">
+          <Truck className="h-5 w-5 shrink-0 text-white sm:h-6 sm:w-6" aria-hidden="true" />
+          <span>
+            <strong className="font-black">Holiday Delivery Schedule</strong>
+            {' — Orders placed Dec 23–27 will deliver Dec 29. Orders placed Dec 30–Jan 3 will deliver Jan 5.'}
+          </span>
+        </div>
+      </aside>
+    );
+  }
   if (thanksgiving) {
     return (
       <aside aria-label="Thanksgiving shipping schedule" className="relative z-[60] border-b border-orange-200 bg-orange-50 text-[#061A31]">
