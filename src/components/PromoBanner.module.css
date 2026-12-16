@@ -7,25 +7,6 @@
   pointer-events: none;
 }
 
-.trim::before,
-.trim::after {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 10px;
-  z-index: 1;
-  color: #ffcf38;
-  background: radial-gradient(circle, white 1px, currentColor 3px, transparent 5px)
-    center / 10px 56px repeat-y;
-  --delay: -675ms;
-}
-
-.trim::after {
-  inset: 0 0 0 auto;
-  color: #ff474b;
-  --delay: -1575ms;
-}
-
 /* Match the regular copy's measure and keep a green edge around white text. */
 .copy {
   font-weight: 700;
@@ -55,105 +36,41 @@
 .snow {
   position: absolute;
   inset: 0;
-  mask-image: linear-gradient(transparent, black 10px, black calc(100% - 10px), transparent);
+  overflow: hidden;
 }
 
-/* Start with a full field. Each layer travels exactly one tile per loop. */
-.snow::before,
-.snow::after {
-  content: '';
+.snow img {
   position: absolute;
-  inset: -108px -14px 0;
-  background: url('./holiday-snow.svg') repeat;
+  top: 0;
+  left: 0;
+  max-width: none;
 }
 
-.snow::after {
-  background-size: 208px 88px;
-  background-position: 90px 36px;
-  opacity: 0.76;
-}
-
-/* Both strings sit in the existing vertical padding. */
 .strand {
   position: absolute;
   inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
   height: 10px;
-  background: url('./holiday-lights.svg') center top / 128px 10px repeat-x;
+  box-shadow: inset 0 1px #082e1b;
 }
 
 .strand:last-child {
   inset: auto 0 0;
-  transform: rotate(180deg);
-  --offset: -225ms;
+  box-shadow: inset 0 -1px #082e1b;
 }
 
-/* Four quarter-cycle phases, with the lower string offset by one eighth-cycle. */
-.strand > span {
-  position: absolute;
-  inset: 0;
-  background-image:
-    radial-gradient(ellipse 5px 5px, white 22%, currentColor 54% 80%, transparent),
-    radial-gradient(ellipse 15px 9px, currentColor 12%, transparent);
-  background-size: 128px 10px;
-  background-repeat: repeat-x;
-  background-position: calc(50% + var(--x)) var(--y);
+.bulb {
+  width: 9px;
+  height: 9px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: #fffde4;
+  box-shadow: 0 0 5px 1px currentColor;
 }
 
-.strand > :nth-child(1) {
-  color: #ff474b;
-  --x: -48px;
-  --y: 0.7px;
-  --delay: 0ms;
-}
-
-.strand > :nth-child(2) {
-  color: #ffcf38;
-  --x: -16px;
-  --y: -0.4px;
-  --delay: -450ms;
-}
-
-.strand > :nth-child(3) {
-  color: #38ff89;
-  --x: 16px;
-  --y: 0.7px;
-  --delay: -900ms;
-}
-
-.strand > :nth-child(4) {
-  color: #459aff;
-  --x: 48px;
-  --y: -0.4px;
-  --delay: -1350ms;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .snow::before {
-    animation: fall 2.9s linear infinite;
-  }
-
-  .snow::after {
-    animation: drift 3.7s linear -1.4s infinite;
-  }
-
-  .trim::before,
-  .trim::after,
-  .strand > span {
-    animation: twinkle 1.8s ease-in-out calc(var(--delay) + var(--offset, 0s)) infinite;
-  }
-}
-
-@keyframes fall {
-  50% { transform: translate(11px, 54px); }
-  100% { transform: translateY(108px); }
-}
-
-@keyframes drift {
-  50% { transform: translate(-8px, 44px); }
-  100% { transform: translateY(88px); }
-}
-
-@keyframes twinkle {
-  0%, 12%, 88%, 100% { opacity: 0.075; }
-  38%, 62% { opacity: 1; }
-}
+.bulb:nth-child(4n + 1) { color: #ff474b; }
+.bulb:nth-child(4n + 2) { color: #ffcf38; }
+.bulb:nth-child(4n + 3) { color: #459aff; }
+.bulb:nth-child(4n) { color: #38ff89; }
