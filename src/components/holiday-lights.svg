@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="10" viewBox="0 0 128 10">
+  <path d="M0 1Q16 4 32 1T64 1Q80 4 96 1T128 1" fill="none" stroke="#082e1b" stroke-width="1.2"/>
+  <defs>
+    <g id="bulb">
+      <rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".6" fill="#092e1c"/>
+      <ellipse rx="4.7" ry="5" opacity=".15"/>
+      <ellipse rx="2.3" ry="3.1"/>
+      <ellipse cx="-.7" cy="-.7" rx=".65" ry="1.2" fill="#fff" opacity=".65"/>
+    </g>
+  </defs>
+  <use href="#bulb" transform="translate(16 5.6) rotate(12)" fill="#ff5557"/>
+  <use href="#bulb" transform="translate(48 4.6) rotate(-9)" fill="#ffce52"/>
+  <use href="#bulb" transform="translate(80 5.6) rotate(-14)" fill="#56ed91"/>
+  <use href="#bulb" transform="translate(112 4.6) rotate(8)" fill="#62b6ff"/>
+</svg>

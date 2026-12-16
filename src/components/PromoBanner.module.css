@@ -1,0 +1,94 @@
+/* Inside the holiday aside's stacking context, between its background and copy. */
+.trim {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(circle, #ffd165 1.8px, transparent 3px) left center / 8px 56px repeat-y,
+    radial-gradient(circle, #ff716c 1.8px, transparent 3px) right center / 8px 56px repeat-y;
+}
+
+/* Cap the combined brightness even where the two snow layers overlap. */
+.snow {
+  position: absolute;
+  inset: 0;
+  opacity: 0.23;
+}
+
+.snow::before,
+.snow::after {
+  content: '';
+  position: absolute;
+  inset: -72px -10px 0;
+  background-image:
+    radial-gradient(circle at 5% 26%, white 1px, transparent 1.7px),
+    radial-gradient(circle at 18% 81%, white 0.7px, transparent 1.2px),
+    radial-gradient(circle at 29% 12%, white 1.2px, transparent 2px),
+    radial-gradient(circle at 44% 56%, white 0.8px, transparent 1.4px),
+    radial-gradient(circle at 61% 90%, white 1px, transparent 1.8px),
+    radial-gradient(circle at 69% 32%, white 0.7px, transparent 1.2px),
+    radial-gradient(circle at 83% 68%, white 1.3px, transparent 2px),
+    radial-gradient(circle at 95% 8%, white 0.8px, transparent 1.4px);
+  background-size: 188px 72px;
+}
+
+.snow::after {
+  background-size: 139px 72px;
+  background-position: 33px 21px;
+  opacity: 0.6;
+}
+
+/* Both strings sit in the existing vertical padding. */
+.strand {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 10px;
+  background: url('./holiday-lights.svg') center top / 128px 10px repeat-x;
+}
+
+.strand:last-child {
+  inset: auto 0 0;
+  transform: rotate(180deg);
+}
+
+/* A soft glint on every third bulb, out of phase on the opposite edge. */
+.strand::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, #fffbd6 0.6px, #fff7b455 2px, transparent 6px)
+    calc(50% - 16px) center / 96px 10px repeat-x;
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .snow::before {
+    animation: fall 4.8s linear infinite;
+  }
+
+  .snow::after {
+    animation: fall 7.3s linear -3s infinite;
+  }
+
+  .strand::after {
+    animation: twinkle 3.6s ease-in-out infinite;
+  }
+
+  .strand:last-child::after {
+    animation-duration: 4.4s;
+    animation-delay: -1.8s;
+  }
+}
+
+/* Advance exactly one tile so each loop is seamless. */
+@keyframes fall {
+  50% { transform: translate(7px, 36px); }
+  100% { transform: translateY(72px); }
+}
+
+@keyframes twinkle {
+  0%, 100% { opacity: 0.05; }
+  50% { opacity: 0.95; }
+}

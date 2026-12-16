@@ -1,6 +1,7 @@
 import React from 'react';
 import { Package, Truck } from 'lucide-react';
 import { useThanksgivingSchedule } from '@/hooks/useThanksgivingSchedule';
+import styles from './PromoBanner.module.css';
 
 interface PromoBannerProps {
   showStandardPromo?: boolean;
@@ -28,6 +29,11 @@ const PromoBanner: React.FC<PromoBannerProps> = ({ showStandardPromo = false }) 
         aria-label="Holiday delivery schedule"
         className="relative z-[60] border-b border-[#0b3d20] bg-[#14532d] text-white"
       >
+        <div aria-hidden="true" className={styles.trim}>
+          <span className={styles.snow} />
+          <span className={styles.strand} />
+          <span className={styles.strand} />
+        </div>
         <div className="mx-auto flex max-w-[1740px] flex-wrap items-center justify-center gap-x-2 gap-y-1 px-3 py-2.5 text-center text-sm leading-snug sm:gap-x-3 sm:px-6 sm:text-base">
           <Truck className="h-5 w-5 shrink-0 text-white sm:h-6 sm:w-6" aria-hidden="true" />
           <span>
