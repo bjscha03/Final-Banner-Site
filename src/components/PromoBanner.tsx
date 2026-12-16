@@ -21,6 +21,12 @@ export const isHolidayDeliveryNoticeActive = (now = Date.now()): boolean => (
   now >= HOLIDAY_DELIVERY_NOTICE_START && now < HOLIDAY_DELIVERY_NOTICE_END
 );
 
+const HolidayLights = () => (
+  <span className={styles.strand}>
+    <span /><span /><span /><span />
+  </span>
+);
+
 const PromoBanner: React.FC<PromoBannerProps> = ({ showStandardPromo = false }) => {
   const thanksgiving = useThanksgivingSchedule();
   if (isHolidayDeliveryNoticeActive()) {
@@ -31,12 +37,12 @@ const PromoBanner: React.FC<PromoBannerProps> = ({ showStandardPromo = false }) 
       >
         <div aria-hidden="true" className={styles.trim}>
           <span className={styles.snow} />
-          <span className={styles.strand} />
-          <span className={styles.strand} />
+          <HolidayLights />
+          <HolidayLights />
         </div>
         <div className="mx-auto flex max-w-[1740px] flex-wrap items-center justify-center gap-x-2 gap-y-1 px-3 py-2.5 text-center text-sm leading-snug sm:gap-x-3 sm:px-6 sm:text-base">
           <Truck className="h-5 w-5 shrink-0 text-white sm:h-6 sm:w-6" aria-hidden="true" />
-          <span>
+          <span className={styles.copy}>
             <strong className="font-black">Holiday Delivery Schedule</strong>
             {' — Orders placed Dec 23–27 will deliver Dec 29. Orders placed Dec 30–Jan 3 will deliver Jan 5.'}
           </span>
