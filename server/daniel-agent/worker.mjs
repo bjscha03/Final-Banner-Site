@@ -33,8 +33,26 @@ export async function runWorker(env=process.env,options={}){
    options={...options,now:new Date(options.testNow)};summary.testClock=options.now.toISOString();
   }
   summary.gmailTest=options.gmailTest===true;
-  const [initialSettings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+  let [initialSettings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+  // Only the production worker holding the lease may consume the
+  // explicit one-time arm. PostgreSQL checks its own clock and the full roster.
+  const liveCycle=summary.mode==='live' && !options.gmailTest && env.DANIEL_LOCAL_DEV!=='true';
+  if(initialSettings?.paused && initialSettings.wave1_armed_at && liveCycle){
+   const [launch]=await sql`SELECT daniel_sales.start_wave1() AS started`;
+   [initialSettings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+   summary.wave1Started=launch.started;
+   if(initialSettings?.paused && initialSettings.wave1_armed_at){
+    const [readiness]=await sql`SELECT
+      count(*) FILTER (WHERE daniel_sales.wave1_policy(message_id)='owner')::int AS eligible,
+      count(*) FILTER (WHERE daniel_sales.wave1_policy(message_id)='hold')::int AS held
+      FROM daniel_sales.wave1_roster`;
+    summary.wave1Readiness=readiness;
+   }
+  }
   if(initialSettings?.paused){summary.status='paused';summary.controls=controlsSnapshot(initialSettings);summary.report=await report(sql);return summary;}
+  if(initialSettings?.wave1_active && !liveCycle){
+   summary.status='configuration_hold';summary.reason='Wave 1 is restricted to the live worker.';return summary;
+  }
   const [box]=await sql`SELECT email,encrypted_refresh_token FROM daniel_sales.mailbox WHERE id=1`;
   if(box?.encrypted_refresh_token){
    try{
@@ -65,6 +83,26 @@ export async function runWorker(env=process.env,options={}){
   }
   if((mode(env)==='live' || options.gmailTest) && !token)throw Error('Live worker requires a connected mailbox');
   if((mode(env)==='live' || options.gmailTest) && !summary.inbox?.complete){summary.status='syncing';return summary;}
+  // Never fall through into automated drafting, discovery, retries, or the
+  // separate daily report email while delivering this approved list.
+  if(initialSettings?.wave1_active || freshSettings.wave1_active){
+   if(!liveCycle || !initialSettings?.wave1_active || !freshSettings.wave1_active ||
+      !schoolIntroductionsEnabled(freshSettings) || freshSettings.cold_outreach_paused ||
+      freshSettings.auto_prospect!==false || freshSettings.auto_followup!==false){
+    summary.status='configuration_hold';summary.health='needs_attention';return summary;
+   }
+   summary.reconciliation=await reconcile(sql,env,token);
+   Object.assign(summary,await dispatch(sql,env,token,options));
+   const [result]=await sql`SELECT daniel_sales.finish_wave1() AS finished`;
+   summary.wave1Finished=result.finished;
+   if(result.finished){
+    const [finalSettings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+    summary.controls=controlsSnapshot(finalSettings);
+   }
+   summary.report=await report(sql);
+   if(summary.report.uncertain || summary.blocked)summary.health='needs_attention';
+   summary.status='completed';return summary;
+  }
   // No production or controlled-test option authorizes prospect replies.
   const effectiveSettings={...freshSettings,auto_reply:false,auto_prospect:options.gmailTest?options.discover===true:(freshSettings.auto_prospect || schoolIntroductionsEnabled(freshSettings))};
   summary.reconciliation=await reconcile(sql,env,token);

@@ -53,3 +53,20 @@ The inspected code/knowledge already contained broad personalized business offer
 2. Map and deduplicate the CSV using the fields above. Confirm whether schools sharing a district domain/inbox should be grouped by district.
 3. Verify the reusable school offer and June 30, 2027 expiration after applying storefront migration 051. This follow-up changes no pause, enrollment, sending or import controls.
 4. Review qualified school introductions/code renderings. A later explicit owner instruction must authorize resume; this work order does not.
+
+## Kentucky Wave 1 owner review — December 15, 2026
+
+Brandon accepted Maren’s review of 28 manually staged introductions. The staging label names Brad as the intended reviewer. The actual review is recorded separately in the audit trail. No AI review, generation contract or contact verification has been added.
+
+Migration 009 belongs only in Daniel’s database. The roster pins the original account, contact, message and approval IDs. Each authorized row also pins a SHA-256 digest of the reviewed recipient, code, subject and body. All 31 schools are excluded from automated research and regeneration. The three role holds have no digest and cannot be approved or dispatched through this path.
+
+The migration leaves pause and scheduling unchanged. After rollout, check readiness while paused with the following read-only query.
+
+```sql
+SELECT daniel_sales.wave1_policy(message_id) AS policy, count(*)
+FROM daniel_sales.wave1_roster GROUP BY 1;
+```
+
+The expected result before launch is 28 owner approvals and three holds. Only an explicit arm on the production row permits activation. The first live cycle on Wednesday, December 16 between 8 a.m. and 8 p.m. Eastern can consume that arm once. A settings edit after arming invalidates the start. To cancel before launch, clear wave1_armed_at and keep paused true. The normal Pause control stops an active batch.
+
+During the batch only those 28 can be claimed. Mailbox sync, opt-outs, replies, sender checks, checkout offer checks, weekday hours, 15-minute slots and the daily cap still apply. Delivery may span multiple days. When all 28 are confirmed sent or a terminal hold is detected, the worker pauses again. An uncertain delivery stays subject to normal reconciliation without an automatic resend.

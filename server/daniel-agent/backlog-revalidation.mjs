@@ -10,6 +10,8 @@ export async function revalidateBacklog(sql,env,runId,{research,readPage,validat
  JOIN daniel_sales.contacts c ON c.account_id=a.id
  WHERE (${settings.outreach_scope==='schools_only'}=false OR (a.outreach_campaign='schools-2027' AND lower(btrim(a.segment))='education'))
  AND o.stage='researched' AND c.research->>'requires_revalidation'='true'
+ -- Keep the reviewed recipients and the three role holds out of research.
+ AND NOT EXISTS (SELECT 1 FROM daniel_sales.wave1_roster w WHERE w.contact_id=c.id OR w.account_id=a.id)
  AND NOT EXISTS (SELECT 1 FROM daniel_sales.audit_events e
   WHERE e.entity_type='opportunity' AND e.entity_id=o.id::text
   AND (e.event_type IN ('backlog_revalidation_promoted','backlog_revalidation_rejected') OR (e.event_type='backlog_revalidation_retry' AND e.created_at>now()-interval '24 hours')))
@@ -66,9 +68,14 @@ export async function revalidateBacklog(sql,env,runId,{research,readPage,validat
   evidence.research_response_id=found.responseId;
   evidence.revalidation_extraction_response_id=extracted.responseId;
   const saved={...evidence,requires_revalidation:false,revalidation_outcome:'promoted',revalidated_at:now.toISOString()};
-  await sql`UPDATE daniel_sales.contacts SET email=${c.email.toLowerCase()},
+  // Recheck after external research, before replacing any recipient.
+  const [updated]=await sql`UPDATE daniel_sales.contacts AS target SET email=${c.email.toLowerCase()},
    verified_source_url=${c.contact_url},research=${JSON.stringify(saved)}::jsonb
-   WHERE id=${row.contact_id} AND suppressed_at IS NULL AND replied_at IS NULL`;
+   WHERE target.id=${row.contact_id} AND target.account_id=${row.account_id}
+   AND target.suppressed_at IS NULL AND target.replied_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM daniel_sales.wave1_roster w WHERE w.contact_id=target.id OR w.account_id=target.account_id)
+   RETURNING target.id`;
+  if(!updated)return {status:'backlog_retry',reason:'Contact changed or protected during research'};
   const [promoted]=await sql`UPDATE daniel_sales.opportunities SET stage='qualified',
    next_action='Prepare independently reviewed introduction',next_action_at=now()
    WHERE id=${row.opportunity_id} AND stage='researched' RETURNING id`;
