@@ -5,9 +5,25 @@
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
-  background:
-    radial-gradient(circle, #ffd165 1.8px, transparent 3px) left center / 8px 56px repeat-y,
-    radial-gradient(circle, #ff716c 1.8px, transparent 3px) right center / 8px 56px repeat-y;
+}
+
+.trim::before,
+.trim::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 10px;
+  z-index: 1;
+  color: #ffcf38;
+  background: radial-gradient(circle, white 1px, currentColor 3px, transparent 5px)
+    center / 10px 56px repeat-y;
+  --delay: -675ms;
+}
+
+.trim::after {
+  inset: 0 0 0 auto;
+  color: #ff474b;
+  --delay: -1575ms;
 }
 
 /* Match the regular copy's measure and keep a green edge around white text. */
@@ -29,6 +45,13 @@
   }
 }
 
+/* Shield the white truck icon where the largest flakes pass behind it. */
+.trim + div > svg {
+  background: #14532d;
+  box-shadow: 0 0 4px 2px #14532d;
+  border-radius: 25%;
+}
+
 .snow {
   position: absolute;
   inset: 0;
@@ -45,9 +68,9 @@
 }
 
 .snow::after {
-  background-size: 176px 74px;
+  background-size: 208px 88px;
   background-position: 90px 36px;
-  opacity: 0.68;
+  opacity: 0.76;
 }
 
 /* Both strings sit in the existing vertical padding. */
@@ -56,22 +79,21 @@
   inset: 0 0 auto;
   height: 10px;
   background: url('./holiday-lights.svg') center top / 128px 10px repeat-x;
-  --offset: 0s;
 }
 
 .strand:last-child {
   inset: auto 0 0;
   transform: rotate(180deg);
-  --offset: -0.85s;
+  --offset: -225ms;
 }
 
-/* Pulse each color's entire bulb and glow, independently of the wire. */
+/* Four quarter-cycle phases, with the lower string offset by one eighth-cycle. */
 .strand > span {
   position: absolute;
   inset: 0;
   background-image:
-    radial-gradient(ellipse 3.3px 4px, white 8%, currentColor 55% 77%, transparent),
-    radial-gradient(ellipse 9px 6px, currentColor, transparent);
+    radial-gradient(ellipse 5px 5px, white 22%, currentColor 54% 80%, transparent),
+    radial-gradient(ellipse 15px 9px, currentColor 12%, transparent);
   background-size: 128px 10px;
   background-repeat: repeat-x;
   background-position: calc(50% + var(--x)) var(--y);
@@ -81,32 +103,28 @@
   color: #ff474b;
   --x: -48px;
   --y: 0.7px;
-  --period: 2.4s;
-  --delay: -1.2s;
+  --delay: 0ms;
 }
 
 .strand > :nth-child(2) {
   color: #ffcf38;
   --x: -16px;
   --y: -0.4px;
-  --period: 2.8s;
-  --delay: -0.25s;
+  --delay: -450ms;
 }
 
 .strand > :nth-child(3) {
   color: #38ff89;
   --x: 16px;
   --y: 0.7px;
-  --period: 2.1s;
-  --delay: -0.65s;
+  --delay: -900ms;
 }
 
 .strand > :nth-child(4) {
   color: #459aff;
   --x: 48px;
   --y: -0.4px;
-  --period: 2.6s;
-  --delay: -1.9s;
+  --delay: -1350ms;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -118,8 +136,10 @@
     animation: drift 3.7s linear -1.4s infinite;
   }
 
+  .trim::before,
+  .trim::after,
   .strand > span {
-    animation: twinkle var(--period) ease-in-out calc(var(--delay) + var(--offset)) infinite;
+    animation: twinkle 1.8s ease-in-out calc(var(--delay) + var(--offset, 0s)) infinite;
   }
 }
 
@@ -129,11 +149,11 @@
 }
 
 @keyframes drift {
-  50% { transform: translate(-8px, 37px); }
-  100% { transform: translateY(74px); }
+  50% { transform: translate(-8px, 44px); }
+  100% { transform: translateY(88px); }
 }
 
 @keyframes twinkle {
-  0%, 100% { opacity: 0.3; }
-  50% { opacity: 1; }
+  0%, 12%, 88%, 100% { opacity: 0.075; }
+  38%, 62% { opacity: 1; }
 }
