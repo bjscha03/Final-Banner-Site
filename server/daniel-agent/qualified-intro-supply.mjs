@@ -12,6 +12,7 @@ export async function replenishQualifiedIntroductions(sql,env,settings,{now=new 
   JOIN daniel_sales.contacts c ON c.account_id=o.account_id
   WHERE (${settings.outreach_scope==='schools_only'}=false OR EXISTS (SELECT 1 FROM daniel_sales.accounts a WHERE a.id=o.account_id AND a.outreach_campaign='schools-2027' AND lower(btrim(a.segment))='education'))
   AND o.stage='qualified' AND c.suppressed_at IS NULL AND c.replied_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM daniel_sales.wave1_roster w WHERE w.contact_id=c.id OR w.account_id=o.account_id)
   AND c.research->>'verified'='true' AND c.research->>'requires_revalidation' IS DISTINCT FROM 'true'
   AND (c.research->>'verified_at')::timestamptz>${new Date(+now-7*86400000)}
   AND c.research->'reviewer'->>'response_id' IS NOT NULL

@@ -64,7 +64,12 @@ export async function decide(sql, id, decision, note, actor, offerOptions = {}) 
   v.uuid(id);
   if (!["approved", "rejected"].includes(decision)) v.fail("Invalid decision");
   if (decision === 'approved') {
-    const [message] = await sql`SELECT m.* FROM daniel_sales.messages m JOIN daniel_sales.approvals a ON a.message_id=m.id WHERE a.id=${id} AND a.decision='pending' AND m.status='pending_approval'`;
+    const [message] = await sql`SELECT m.*, EXISTS (
+      SELECT 1 FROM daniel_sales.wave1_roster r WHERE r.fingerprint IS NULL
+        AND (r.approval_id=a.id OR r.message_id=m.id OR r.contact_id=m.contact_id)
+    ) AS role_hold FROM daniel_sales.messages m JOIN daniel_sales.approvals a ON a.message_id=m.id
+    WHERE a.id=${id} AND a.decision='pending' AND m.status='pending_approval'`;
+    if(message?.role_hold)v.fail('Wave 1 confirm-role hold remains in effect',409);
     if (!message) v.fail('Approval already decided or message no longer eligible',409);
     await prepareBusinessOffer(sql,message,offerOptions);
   }
