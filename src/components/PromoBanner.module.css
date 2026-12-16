@@ -10,34 +10,44 @@
     radial-gradient(circle, #ff716c 1.8px, transparent 3px) right center / 8px 56px repeat-y;
 }
 
-/* Cap the combined brightness even where the two snow layers overlap. */
+/* Match the regular copy's measure and keep a green edge around white text. */
+.copy {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  background: rgb(20 83 45 / 40%);
+  box-shadow: 0 0 6px 2px rgb(20 83 45 / 40%);
+  text-shadow: 0 1px 2px #07351a, 0 0 2px #07351a, 0 0 4px #14532d;
+}
+
+.copy strong {
+  letter-spacing: 0.002em;
+}
+
+@media (min-width: 640px) {
+  .copy strong {
+    letter-spacing: 0.006em;
+  }
+}
+
 .snow {
   position: absolute;
   inset: 0;
-  opacity: 0.23;
+  mask-image: linear-gradient(transparent, black 10px, black calc(100% - 10px), transparent);
 }
 
+/* Start with a full field. Each layer travels exactly one tile per loop. */
 .snow::before,
 .snow::after {
   content: '';
   position: absolute;
-  inset: -72px -10px 0;
-  background-image:
-    radial-gradient(circle at 5% 26%, white 1px, transparent 1.7px),
-    radial-gradient(circle at 18% 81%, white 0.7px, transparent 1.2px),
-    radial-gradient(circle at 29% 12%, white 1.2px, transparent 2px),
-    radial-gradient(circle at 44% 56%, white 0.8px, transparent 1.4px),
-    radial-gradient(circle at 61% 90%, white 1px, transparent 1.8px),
-    radial-gradient(circle at 69% 32%, white 0.7px, transparent 1.2px),
-    radial-gradient(circle at 83% 68%, white 1.3px, transparent 2px),
-    radial-gradient(circle at 95% 8%, white 0.8px, transparent 1.4px);
-  background-size: 188px 72px;
+  inset: -108px -14px 0;
+  background: url('./holiday-snow.svg') repeat;
 }
 
 .snow::after {
-  background-size: 139px 72px;
-  background-position: 33px 21px;
-  opacity: 0.6;
+  background-size: 176px 74px;
+  background-position: 90px 36px;
+  opacity: 0.68;
 }
 
 /* Both strings sit in the existing vertical padding. */
@@ -46,49 +56,84 @@
   inset: 0 0 auto;
   height: 10px;
   background: url('./holiday-lights.svg') center top / 128px 10px repeat-x;
+  --offset: 0s;
 }
 
 .strand:last-child {
   inset: auto 0 0;
   transform: rotate(180deg);
+  --offset: -0.85s;
 }
 
-/* A soft glint on every third bulb, out of phase on the opposite edge. */
-.strand::after {
-  content: '';
+/* Pulse each color's entire bulb and glow, independently of the wire. */
+.strand > span {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle, #fffbd6 0.6px, #fff7b455 2px, transparent 6px)
-    calc(50% - 16px) center / 96px 10px repeat-x;
-  opacity: 0.5;
+  background-image:
+    radial-gradient(ellipse 3.3px 4px, white 8%, currentColor 55% 77%, transparent),
+    radial-gradient(ellipse 9px 6px, currentColor, transparent);
+  background-size: 128px 10px;
+  background-repeat: repeat-x;
+  background-position: calc(50% + var(--x)) var(--y);
+}
+
+.strand > :nth-child(1) {
+  color: #ff474b;
+  --x: -48px;
+  --y: 0.7px;
+  --period: 2.4s;
+  --delay: -1.2s;
+}
+
+.strand > :nth-child(2) {
+  color: #ffcf38;
+  --x: -16px;
+  --y: -0.4px;
+  --period: 2.8s;
+  --delay: -0.25s;
+}
+
+.strand > :nth-child(3) {
+  color: #38ff89;
+  --x: 16px;
+  --y: 0.7px;
+  --period: 2.1s;
+  --delay: -0.65s;
+}
+
+.strand > :nth-child(4) {
+  color: #459aff;
+  --x: 48px;
+  --y: -0.4px;
+  --period: 2.6s;
+  --delay: -1.9s;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .snow::before {
-    animation: fall 4.8s linear infinite;
+    animation: fall 2.9s linear infinite;
   }
 
   .snow::after {
-    animation: fall 7.3s linear -3s infinite;
+    animation: drift 3.7s linear -1.4s infinite;
   }
 
-  .strand::after {
-    animation: twinkle 3.6s ease-in-out infinite;
-  }
-
-  .strand:last-child::after {
-    animation-duration: 4.4s;
-    animation-delay: -1.8s;
+  .strand > span {
+    animation: twinkle var(--period) ease-in-out calc(var(--delay) + var(--offset)) infinite;
   }
 }
 
-/* Advance exactly one tile so each loop is seamless. */
 @keyframes fall {
-  50% { transform: translate(7px, 36px); }
-  100% { transform: translateY(72px); }
+  50% { transform: translate(11px, 54px); }
+  100% { transform: translateY(108px); }
+}
+
+@keyframes drift {
+  50% { transform: translate(-8px, 37px); }
+  100% { transform: translateY(74px); }
 }
 
 @keyframes twinkle {
-  0%, 100% { opacity: 0.05; }
-  50% { opacity: 0.95; }
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
 }
