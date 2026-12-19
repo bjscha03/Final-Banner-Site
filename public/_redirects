@@ -53,5 +53,9 @@
 /trade-shows       /404.html   404!
 /trade-shows/*     /404.html   404!
 
+# If the native asset function route is absent from a deploy, the SPA must
+# still never return HTML for a module. Leave real static files in front.
+/assets/*   /.netlify/functions/missing-build-asset   200
+
 # SPA fallback for React Router (must be last)
 /*    /index.html   200

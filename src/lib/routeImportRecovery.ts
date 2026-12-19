@@ -54,6 +54,9 @@ export async function loadRouteWithRecovery<T>(
   refresh: (signal: AbortSignal) => Promise<void> = signal => refreshFailedChunkAssets(window, signal),
 ): Promise<T> {
   const routeUrl = typeof window === 'undefined' ? undefined : window.location.href;
+  // The worker can retry a transient fetch only before import() sees it.
+  // The head script bounds this shared wait even if registration stalls.
+  if (typeof window !== 'undefined' && window.__botfAssetRetryReady) await window.__botfAssetRetryReady;
   for (let attempt = 0; attempt < ROUTE_IMPORT_ATTEMPTS; attempt++) {
     if (signal.aborted) throw aborted();
     onAttempt(attempt);
