@@ -6,6 +6,7 @@ class FakeScript {
   id = '';
   async = false;
   src = '';
+  crossOrigin: string | null = null;
   onload: FakeScriptHandler = null;
   onerror: FakeScriptHandler = null;
 
@@ -228,4 +229,14 @@ describe('Google tag loader', () => {
     expect(queuedCommands().filter((command) => command[0] === 'config' && command[1] === 'G-2TQ6JYYZV7')).toHaveLength(1);
     expect(queuedCommands().filter((command) => command[0] === 'page_view')).toHaveLength(0);
   });
+});
+
+it('sets anonymous CORS on compatible loaders and preserves Meta no-CORS', async () => {
+  const loader = await import('./analyticsLoader');
+  loader.initializeCustomerAnalytics();
+  await vi.advanceTimersByTimeAsync(6000);
+  for (const id of ['botf-google-tag', 'botf-clarity', 'botf-contentsquare', 'botf-linkedin-insight']) {
+    expect(createdScripts.find(script => script.id === id)?.crossOrigin).toBe('anonymous');
+  }
+  expect(createdScripts.find(script => script.id === 'botf-meta-pixel')?.crossOrigin).toBeNull();
 });

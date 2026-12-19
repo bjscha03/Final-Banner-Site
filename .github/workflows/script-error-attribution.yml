@@ -1,0 +1,47 @@
+name: Script error attribution
+on:
+  pull_request:
+    paths:
+      - 'src/lib/siteIssue*'
+      - 'src/lib/scriptDiagnostics*'
+      - 'src/lib/analyticsLoader*'
+      - 'src/lib/trackingRuntime*'
+      - 'netlify/functions/__tests__/site-issues.test.ts'
+      - 'scripts/audit-landing-scripts.mjs'
+      - 'scripts/script-error-fixture-server.mjs'
+      - 'tests/browser/script-error-attribution.playwright.spec.ts'
+      - 'playwright.script-errors.config.ts'
+      - '.github/workflows/script-error-attribution.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  webkit-script-attribution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Audit public script CORS responses without sending analytics
+        run: node scripts/audit-landing-scripts.mjs
+      - name: Verify reporting, privacy, tracking policy and loader regressions
+        run: npx vitest run src/lib/scriptDiagnostics.test.ts src/lib/siteIssueReporter.test.ts src/lib/siteIssueReporter.opaque-report.test.ts src/lib/analyticsLoader.test.ts src/lib/trackingRuntime.test.ts src/lib/trackingPolicy.test.ts
+      - name: Verify named diagnostics survive persistence and admin retrieval
+        run: npx vitest run --config vitest.ai.config.ts netlify/functions/__tests__/site-issues.test.ts
+      - run: npx vite build
+      - name: Reproduce script error redaction in WebKit and Chromium
+        run: npx playwright test --config=playwright.script-errors.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: script-attribution-evidence
+          path: |
+            /tmp/bof-landing-script-audit/report.json
+            /tmp/bof-script-test-results.json
+            test-results/
+          if-no-files-found: ignore
