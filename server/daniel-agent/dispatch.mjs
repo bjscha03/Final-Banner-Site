@@ -1,3 +1,4 @@
+import {holidayOfferValid,holidayCandidate,holidayFinalCheck} from './holiday-2026.mjs';
 import {campaignAllowed} from './schools-policy.mjs';
 import { checkDispatchConversation } from './dispatch-safety.mjs';
 import { renderSalesEmail } from './email-design.mjs';
@@ -20,7 +21,7 @@ export async function finish(sql, m, result, preview) {
   if (["intro", "followup"].includes(m.kind)) {
     const [stats] =
       await sql`SELECT count(*)::int AS n FROM daniel_sales.messages WHERE contact_id=${m.contact_id} AND kind='followup' AND status IN ('sent','simulated')`;
-    if (stats.n < 2)
+    if (stats.n < 2 && m.ai_metadata?.batch !== "holiday-2026")
       await sql`INSERT INTO daniel_sales.tasks(contact_id,opportunity_id,kind,due_at,note,dedupe_key) SELECT ${m.contact_id},${m.opportunity_id},'followup',${nextBusinessFollowup(new Date())},'Prepare follow-up if still unanswered',${"followup:" + m.id} WHERE NOT EXISTS(SELECT 1 FROM daniel_sales.contacts p WHERE p.account_id=(SELECT account_id FROM daniel_sales.contacts WHERE id=${m.contact_id}) AND p.replied_at IS NOT NULL) ON CONFLICT(dedupe_key) DO NOTHING`;
     if (!preview)
       await sql`UPDATE daniel_sales.opportunities SET stage='contacted',next_action='Review response or scheduled follow-up',next_action_at=${nextBusinessFollowup(new Date())} WHERE id=${m.opportunity_id} AND stage IN ('researched','qualified','contacted')`;
@@ -30,13 +31,13 @@ export async function dispatch(
   sql,
   env,
   token,
-  { send = sendGmail, getMessage = getGmail, now = new Date(), gmailTest = false, verifyIdentity = verifySender, request = gmailRequest, promoSql } = {},
+  { send = sendGmail, getMessage = getGmail, now = new Date(), gmailTest = false, verifyIdentity = verifySender, request = gmailRequest, promoSql, holidayOwner=null } = {},
 ) {
   const preview = mode(env) !== "live" && !gmailTest;
   if (gmailTest && !gmailTestRecipients(env).length) throw Error("Controlled Gmail testing is disabled or expired");
   const [storedSettings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
   const settings=storedSettings || {paused:true};
-  if(settings.paused) return {sent:0,gmailTestSent:0,simulated:0,blocked:0,held:0,paused:true};
+  if(settings.paused || (holidayOwner && (preview || gmailTest || env.DANIEL_LOCAL_DEV==='true'))) return {sent:0,gmailTestSent:0,simulated:0,blocked:0,held:0,paused:true};
   const [knowledge]=settings.required_draft_contract ? await sql`SELECT * FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1` : [];
   if (!preview) await verifyIdentity(token, gmailRequest);
   let simulated = 0,
@@ -48,7 +49,7 @@ export async function dispatch(
   // Only the database can identify an exact Wave 1 owner approval. Filter
   // holds before LIMIT so they cannot displace eligible messages. Wave 1
   // has one slot per cycle, even when a final check stops a delivery.
-  const queued = await sql`
+  const queued = holidayOwner ? await holidayCandidate(sql,holidayOwner) : await sql`
     WITH candidates AS MATERIALIZED (
       SELECT m.*, daniel_sales.wave1_policy(m.id) AS dispatch_policy
       FROM daniel_sales.messages m
@@ -66,12 +67,12 @@ export async function dispatch(
     ORDER BY due_at,id LIMIT ${settings.wave1_active ? 1 : 25}`;
   for (const item of queued) {
     if(!sendKindAllowed(settings,item.kind)) {held++;continue;}
-    const ownerReviewed = item.dispatch_policy === 'owner';
+    const ownerReviewed = !!holidayOwner || item.dispatch_policy === 'owner';
     if(!ownerReviewed && !recoveryEligibility(item,settings,knowledge).ok) {held++;continue;}
     const [c] =
       await sql`SELECT c.*,a.segment,a.team_offer,a.outreach_campaign FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${item.contact_id}`;
     if (!c) continue;
-    if(!campaignAllowed(settings,c)) {held++;continue;}
+    if(!holidayOwner && !campaignAllowed(settings,c)) {held++;continue;}
     if (item.ai_metadata?.team_offer && (!validTeamOffer(item.ai_metadata.team_offer, env) || item.ai_metadata.team_offer.code !== c.team_offer?.code)) { held++; continue; }
     if (gmailTest && !gmailTestRecipients(env).includes(c.email.toLowerCase())) {
       held++;
@@ -112,8 +113,18 @@ export async function dispatch(
     // Reconcile already-queued messages too. Checkout storage must commit
     // before quota is claimed or any provider call is made; failures are held.
     try {
-      await prepareBusinessOffer(sql,item,{env,promoSql});
+      if (holidayOwner) {
+        if (!await holidayOfferValid(item,env,promoSql)) {
+          // A redeemed/revoked code must not starve the next scheduled business.
+          await sql`UPDATE daniel_sales.messages SET status='blocked',updated_at=now(),
+            error='Reviewed business offer no longer available. No replacement issued.'
+            WHERE id=${item.id} AND status='holiday_scheduled' AND attempt_count=0`;
+          blocked++;
+          continue;
+        }
+      } else await prepareBusinessOffer(sql,item,{env,promoSql});
     } catch {
+      if (holidayOwner) {held++;continue;} // transient lookup failure, no claim
       await sql`UPDATE daniel_sales.messages SET error='Business offer issuance unavailable; no email sent',updated_at=now() WHERE id=${item.id} AND status='queued'`;
       held++;
       continue;
@@ -121,7 +132,9 @@ export async function dispatch(
     // The database owns the atomic limits and pacing. This argument agrees
     // with the same capped controls; it cannot override database enforcement.
     const cap=dailyLimit(settings,item.kind);
-    const [m] = gmailTest
+    const [m] = holidayOwner
+      ? await sql`SELECT * FROM daniel_sales.claim_holiday_2026(${item.id}::uuid,${holidayOwner})`
+      : gmailTest
       ? await sql`SELECT * FROM daniel_sales.claim_test_message(${item.id}::uuid,${cap},${c.email})`
       : await sql`SELECT * FROM daniel_sales.claim_message(${item.id}::uuid,${cap})`;
     if (!m) {
@@ -137,7 +150,7 @@ export async function dispatch(
       const contentAllowed = ownerReviewed || recoveryEligibility(m,currentSettings,knowledge).ok;
       // Recheck the policy after the atomic claim. For owner approvals the
       // exact claimed copy and recipient must still match the live review.
-      const [valid] = await sql`
+      const [valid] = holidayOwner ? await holidayFinalCheck(sql,holidayOwner,m,recipient) : await sql`
         SELECT c.id FROM daniel_sales.contacts c
         JOIN daniel_sales.messages live ON live.contact_id=c.id
         JOIN daniel_sales.settings s ON s.id=1
@@ -218,8 +231,11 @@ export async function dispatch(
 export async function reconcile(sql, env, token, options = {}) {
   const getMessage = options.getMessage || getGmail;
   const listMessages = options.listMessages || listGmail;
-  const pending =
-    await sql`SELECT * FROM daniel_sales.messages WHERE status='uncertain' OR (status='sending' AND lease_until<now()) OR (status='sent' AND provider_message_id IS NOT NULL AND NOT coalesce((ai_metadata->>'gmail_headers_verified')='true',false)) LIMIT 25`;
+  const pending = options.holidayOwner
+    ? await sql`SELECT m.* FROM daniel_sales.messages m
+        JOIN daniel_sales.holiday_2026_roster r ON r.message_id=m.id
+        WHERE m.status='uncertain' OR (m.status='sending' AND m.lease_until<now())`
+    : await sql`SELECT * FROM daniel_sales.messages WHERE status='uncertain' OR (status='sending' AND lease_until<now()) OR (status='sent' AND provider_message_id IS NOT NULL AND NOT coalesce((ai_metadata->>'gmail_headers_verified')='true',false)) LIMIT 25`;
   let recovered = 0;
   for (const m of pending) {
     const preview = mode(env) !== "live" && !m.ai_metadata?.gmail_test;
