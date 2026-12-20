@@ -24,6 +24,7 @@ export async function runWorker(env=process.env,options={}){
  }
  const [run]=options.runId?await sql`UPDATE daniel_sales.runs SET status='running' WHERE id=${options.runId} AND status='queued' RETURNING id`:await sql`INSERT INTO daniel_sales.runs(status) VALUES('running') RETURNING id`;
  if(!run){await sql`DELETE FROM daniel_sales.worker_locks WHERE name='worker' AND owner=${owner}`;return {status:'already_processed'};}
+ let holidayCycle=false;
  let token,summary={mode:mode(env),sent:0,simulated:0};
  try{
   const testRecipients=options.gmailTest?gmailTestRecipients(env):[];
@@ -47,6 +48,22 @@ export async function runWorker(env=process.env,options={}){
       count(*) FILTER (WHERE daniel_sales.wave1_policy(message_id)='hold')::int AS held
       FROM daniel_sales.wave1_roster`;
     summary.wave1Readiness=readiness;
+   }
+  }
+  // An opt-in, separately armed window can run only after Indiana has
+  // finished. Never enter normal prospecting or test mode during this run.
+  if(initialSettings?.wave2_active===false && !initialSettings.wave2_armed_at &&
+     !initialSettings.wave1_active && !initialSettings.wave1_armed_at){
+   const [installed]=await sql`SELECT to_regprocedure('daniel_sales.holiday_2026_open(text)') IS NOT NULL AS ok`;
+   if(installed?.ok){
+    const [control]=await sql`SELECT armed,active_owner FROM daniel_sales.holiday_2026_control WHERE id=1`;
+    if(control?.armed || control?.active_owner){
+     if(!liveCycle){summary.status='configuration_hold';return summary;}
+     const [cycle]=await sql`SELECT daniel_sales.holiday_2026_open(${owner}) AS opened`;
+     if(!cycle.opened){summary.status=initialSettings.paused?'paused':'configuration_hold';return summary;}
+     holidayCycle=true;
+     [initialSettings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+    }
    }
   }
   if(initialSettings?.paused){summary.status='paused';summary.controls=controlsSnapshot(initialSettings);summary.report=await report(sql);return summary;}
@@ -85,6 +102,13 @@ export async function runWorker(env=process.env,options={}){
   if((mode(env)==='live' || options.gmailTest) && !summary.inbox?.complete){summary.status='syncing';return summary;}
   // Never fall through into automated drafting, discovery, retries, or the
   // separate daily report email while delivering this approved list.
+  if(holidayCycle){
+   summary.holiday2026=true;
+   summary.reconciliation=await reconcile(sql,env,token,{holidayOwner:owner});
+   Object.assign(summary,await dispatch(sql,env,token,{...options,holidayOwner:owner}));
+   if(summary.blocked || summary.held)summary.health='needs_attention';
+   summary.status='completed';return summary;
+  }
   if(initialSettings?.wave1_active || freshSettings.wave1_active){
    if(!liveCycle || !initialSettings?.wave1_active || !freshSettings.wave1_active ||
       !schoolIntroductionsEnabled(freshSettings) || freshSettings.cold_outreach_paused ||
@@ -175,6 +199,12 @@ export async function runWorker(env=process.env,options={}){
   summary.status='failed';summary.error='Worker stopped safely; inspect connections and audit log';
   await audit(sql,'daniel-worker','worker_failed','run',run.id,{error_type:e.status || 'runtime',phase:e.phase || (summary.gmailError?'mailbox_sync':'worker'),attempts:e.attempts || 1});throw e;
  }finally{
+  if(holidayCycle){
+   const [result]=await sql`SELECT daniel_sales.holiday_2026_close(${owner}) AS paused`;
+   summary.holidayPaused=result.paused;
+   const [closed]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+   summary.controls=controlsSnapshot(closed);
+  }
   await sql`UPDATE daniel_sales.runs SET status=${summary.status || 'completed'},completed_at=now(),summary=${JSON.stringify(summary)}::jsonb WHERE id=${run.id}`;
   await sql`DELETE FROM daniel_sales.worker_locks WHERE name='worker' AND owner=${owner}`;
  }

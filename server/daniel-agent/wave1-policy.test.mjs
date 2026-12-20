@@ -115,8 +115,11 @@ test('isolated dispatch accepts only 28 exact approvals, one per slot, 25+3 acro
   assert.equal(await start(),true);
   assert.equal(await start(),false);
   assert.equal((await sql`SELECT * FROM daniel_sales.claim_test_message(${first.message_id},999,${first.email})`).length,0);
+  // Keep the JS delivery timestamp on the same timeline as the PGlite quota clock.
+  t.mock.timers.enable({apis:["Date"], now:Date.parse(opening)});
   const accepted=[];
   const run=async time=>{
+    t.mock.timers.setTime(time);
     const now=new Date(time);
     await setClock(now);
     const result=await dispatch(sql,{DANIEL_AGENT_MODE:'live',DANIEL_CUTOVER_APPROVED:'true',CONTEXT:'production',
