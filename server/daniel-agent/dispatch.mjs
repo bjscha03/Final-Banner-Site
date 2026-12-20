@@ -114,9 +114,17 @@ export async function dispatch(
     // before quota is claimed or any provider call is made; failures are held.
     try {
       if (holidayOwner) {
-        if (!await holidayOfferValid(item,env,promoSql)) {held++;continue;}
+        if (!await holidayOfferValid(item,env,promoSql)) {
+          // A redeemed/revoked code must not starve the next scheduled business.
+          await sql`UPDATE daniel_sales.messages SET status='blocked',updated_at=now(),
+            error='Reviewed business offer no longer available. No replacement issued.'
+            WHERE id=${item.id} AND status='holiday_scheduled' AND attempt_count=0`;
+          blocked++;
+          continue;
+        }
       } else await prepareBusinessOffer(sql,item,{env,promoSql});
     } catch {
+      if (holidayOwner) {held++;continue;} // transient lookup failure, no claim
       await sql`UPDATE daniel_sales.messages SET error='Business offer issuance unavailable; no email sent',updated_at=now() WHERE id=${item.id} AND status='queued'`;
       held++;
       continue;

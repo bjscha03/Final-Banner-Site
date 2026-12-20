@@ -74,7 +74,9 @@ test('incomplete Indiana, revoked checkout code, preview and manual pause cannot
   await sql`UPDATE daniel_sales.messages SET status='sent' WHERE provider_message_id='school-23'`;
   assert.equal((await run(first,{}, {...live,CONTEXT:'deploy-preview'})).sent,0);
   await sql`UPDATE public.discount_codes SET used=true WHERE code='BUSINESS125'`;
-  assert.equal((await run(first)).held,1);
+  assert.equal((await run(first,{promoSql:async()=>{throw Error('transient');}})).held,1);
+  assert.equal((await run(first)).blocked,1);
+  assert.equal((await sql`SELECT status FROM daniel_sales.messages WHERE subject='Holiday banner 1'`)[0].status,'blocked');
   await sql`UPDATE public.discount_codes SET used=false WHERE code='BUSINESS125'`;
   await run(first+slot,{syncMailbox:async()=>{
     await sql`UPDATE daniel_sales.settings SET paused=true,updated_at=now()+interval '1 second'`;
