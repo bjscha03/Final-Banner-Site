@@ -22,8 +22,8 @@
  *   Holidays in BLACKOUT_DATES behave exactly like weekends.
  */
 
-import { addDaysET, atETClock, ETParts, etPartsOf, nowET } from './timezone';
-import { BLACKOUT_DATES, HIT_CLOSE, HIT_OPEN, STANDARD_CUTOFF, THANKSGIVING_SCHEDULE, isThanksgivingOrderWindow } from './cutoffs';
+import { addDaysET, atETClock, ETParts, etPartsOf, midnightET, nowET } from './timezone';
+import { BLACKOUT_DATES, HIT_CLOSE, HIT_OPEN, STANDARD_CUTOFF, getHolidayOrderWindow, isClosedDate } from './cutoffs';
 
 // ---------------------------------------------------------------------------
 // Calendar helpers
@@ -34,7 +34,7 @@ function isWeekendDay(dayOfWeek: number): boolean {
 }
 
 function isBlackout(parts: ETParts, blackoutDates: string[]): boolean {
-  return blackoutDates.includes(parts.ymd);
+  return isClosedDate(parts.ymd, blackoutDates);
 }
 
 function isBusinessDay(parts: ETParts, blackoutDates: string[] = BLACKOUT_DATES): boolean {
@@ -92,7 +92,7 @@ function isCalendarWeekendLock(parts: ETParts): boolean {
  * shipment date is computed via `nextBusinessDay`.
  */
 export function isWeekendLock(parts: ETParts, blackoutDates: string[] = BLACKOUT_DATES): boolean {
-  if (isThanksgivingOrderWindow(parts.ymd)) return true;
+  if (getHolidayOrderWindow(parts.ymd)) return true;
   if (isBlackout(parts, blackoutDates)) return true;
   return isCalendarWeekendLock(parts);
 }
@@ -138,8 +138,9 @@ export function isHitAvailable(parts: ETParts, blackoutDates: string[] = BLACKOU
  *     branch will already have caught Sat/Sun; this catches blackout days).
  */
 export function getStandardShipDate(now: ETParts, blackoutDates: string[] = BLACKOUT_DATES): ETParts {
-  if (isThanksgivingOrderWindow(now.ymd)) {
-    return ensureBusinessDay(etPartsOf(new Date(THANKSGIVING_SCHEDULE.shipAt)), blackoutDates);
+  const holiday = getHolidayOrderWindow(now.ymd);
+  if (holiday) {
+    return ensureBusinessDay(etPartsOf(midnightET(holiday.endDateExclusive)), blackoutDates);
   }
   if (isWeekendLock(now, blackoutDates)) {
     // A blackout day that isn't itself part of the calendar weekend rule
@@ -211,6 +212,18 @@ export function getDeliveryDate(shipDate: ETParts, blackoutDates: string[] = BLA
   return nextBusinessDay(shipDate, blackoutDates);
 }
 
+/** Weekday production with a fixed local cutoff (displays and signs). */
+export function getWeekdayEstimate(now: ETParts, cutoffHour: number, blackoutDates = BLACKOUT_DATES) {
+  const processingDate = isBusinessDay(now, blackoutDates) && now.hour < cutoffHour
+    ? now : nextBusinessDay(now, blackoutDates);
+  const shipDate = nextBusinessDay(processingDate, blackoutDates);
+  return {
+    processingDate, shipDate,
+    cutoffTime: atETClock(processingDate, cutoffHour),
+    deliveryDate: getDeliveryDate(shipDate, blackoutDates),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Public engine
 // ---------------------------------------------------------------------------
@@ -255,8 +268,9 @@ export interface DeliveryEstimate {
  * Compute the next cutoff time (UTC instant) given the current state.
  */
 function computeNextCutoff(now: ETParts, state: DeliveryState, blackoutDates: string[]): { at: Date; kind: DeliveryEstimate['cutoffKind'] } {
-  if (isThanksgivingOrderWindow(now.ymd)) {
-    return { at: new Date(THANKSGIVING_SCHEDULE.resumesAt), kind: 'weekend_unlock_mon' };
+  const holiday = getHolidayOrderWindow(now.ymd);
+  if (holiday) {
+    return { at: midnightET(holiday.endDateExclusive), kind: 'weekend_unlock_mon' };
   }
   // Weekend lock: count down to Monday 00:00 ET (or the next non-blackout
   // business day at midnight ET — i.e. the next moment HIT could re-open).
@@ -323,7 +337,7 @@ export function getDeliveryEstimate(input: DeliveryEstimateInput = {}): Delivery
   // The standard weekend schedule still applies unless Friday HIT is selected.
   // Rush production accepts Friday orders before 1 PM ET independently of it.
   const fridayHitSelected = isHitSelected && now.dayOfWeek === 5
-    && !isThanksgivingOrderWindow(now.ymd)
+    && !getHolidayOrderWindow(now.ymd)
     && cmpClock(now, HIT_CLOSE) < 0 && isBusinessDay(now, blackoutDates);
   const weekendLock = isWeekendLock(now, blackoutDates) && !fridayHitSelected;
   const hitWindowOpen = isHitWindowOpen(now);

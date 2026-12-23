@@ -5,26 +5,23 @@ exports.SPECIALTY_CUTOFF_LABEL = exports.SPECIALTY_CUTOFF_HOUR_ET = void 0;
 exports.getSpecialtyDeliveryEstimate = getSpecialtyDeliveryEstimate;
 exports.specialtyDateLabel = specialtyDateLabel;
 const cutoffs_1 = require("./cutoffs.cjs");
+const engine_1 = require("./engine.cjs");
 const timezone_1 = require("./timezone.cjs");
 exports.SPECIALTY_CUTOFF_HOUR_ET = 17;
 exports.SPECIALTY_CUTOFF_LABEL = '2 p.m. Pacific / 5 p.m. Eastern';
 function getSpecialtyDeliveryEstimate(now = new Date(), blackoutDates = cutoffs_1.BLACKOUT_DATES) {
     const current = (0, timezone_1.etPartsOf)(now);
-    const businessDay = (day) => day.dayOfWeek !== 0 && day.dayOfWeek !== 6 && !blackoutDates.includes(day.ymd);
-    const nextBusinessDay = (day) => {
-        let next = (0, timezone_1.addDaysET)(day, 1);
-        while (!businessDay(next))
-            next = (0, timezone_1.addDaysET)(next, 1);
-        return next;
-    };
-    const beforeCutoff = businessDay(current) && current.hour < exports.SPECIALTY_CUTOFF_HOUR_ET;
-    const processingDate = beforeCutoff ? current : nextBusinessDay(current);
-    const cutoffTime = (0, timezone_1.atETClock)(processingDate, exports.SPECIALTY_CUTOFF_HOUR_ET);
-    const shipDate = nextBusinessDay(processingDate);
-    const deliveryDate = nextBusinessDay(shipDate);
+    if ((0, cutoffs_1.getHolidayOrderWindow)(current.ymd)?.includesSpecialty) {
+        const { shipDate, deliveryDate, cutoffTime } = (0, engine_1.getDeliveryEstimate)({ nowET: current, blackoutDates });
+        return {
+            holiday: true, cutoffTime, processingDate: shipDate, shipDate, deliveryDate,
+            remainingMs: Math.max(0, cutoffTime.getTime() - now.getTime()),
+        };
+    }
+    const estimate = (0, engine_1.getWeekdayEstimate)(current, exports.SPECIALTY_CUTOFF_HOUR_ET, blackoutDates);
     return {
-        cutoffTime, processingDate, shipDate, deliveryDate,
-        remainingMs: Math.max(0, cutoffTime.getTime() - now.getTime()),
+        holiday: false, ...estimate,
+        remainingMs: Math.max(0, estimate.cutoffTime.getTime() - now.getTime()),
     };
 }
 function specialtyDateLabel(date) {

@@ -611,8 +611,8 @@ async function sendEmail(type, payload) {
           <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin:14px 0;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;">
             <tr><td style="padding:14px;">
               <p style="margin:0 0 4px;color:#9a3412;font-size:14px;font-weight:700;">Same-Day Hit Service: Added</p>
-              <p style="margin:0;color:#7c2d12;font-size:13px;">Your order has been prioritized for same-day production based on Eastern Time cutoff.</p>
-              ${saturdayDelivery ? `<p style="margin:6px 0 0;color:#7c2d12;font-size:13px;font-weight:600;">Saturday Delivery: Added — expected Saturday arrival (subject to carrier availability).</p>` : ''}
+              <p style="margin:0;color:#7c2d12;font-size:13px;">See the expected shipment and delivery dates above for your order.</p>
+              ${saturdayDelivery ? `<p style="margin:6px 0 0;color:#7c2d12;font-size:13px;font-weight:600;">Saturday Delivery: Added</p>` : ''}
             </td></tr>
           </table>
         `

@@ -5,6 +5,7 @@ exports.ET_TIME_ZONE = void 0;
 exports.etPartsOf = etPartsOf;
 exports.nowET = nowET;
 exports.fromET = fromET;
+exports.midnightET = midnightET;
 exports.atETClock = atETClock;
 exports.addDaysET = addDaysET;
 exports.ET_TIME_ZONE = 'America/New_York';
@@ -56,6 +57,10 @@ function fromET(year, month, day, hour = 0, minute = 0, second = 0) {
         }
     }
     return new Date(Date.UTC(year, month - 1, day, hour + 5, minute, second));
+}
+function midnightET(ymd) {
+    const [year, month, day] = ymd.split('-').map(Number);
+    return fromET(year, month, day);
 }
 function atETClock(parts, hour, minute = 0, second = 0) {
     return fromET(parts.year, parts.month, parts.day, hour, minute, second);

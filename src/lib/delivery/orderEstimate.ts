@@ -54,6 +54,7 @@ export function getOrderDeliveryEstimate(order: OrderDeliveryInput): OrderDelive
     note: order.items?.some(item => item.design_service_enabled)
       ? 'Based on the order time. Design approval or artwork changes may move this estimate.'
       : shipments ? 'Products follow separate production schedules and may arrive separately.'
+      : specialty?.holiday ? 'Based on the holiday schedule and timely artwork approval.'
       : hasSpecialty ? 'Based on the order time and the 2 p.m. Pacific / 5 p.m. Eastern cutoff, with included FedEx Next-Day Air after production.'
       : 'Based on the order time, production cutoff, and selected delivery service.',
   };

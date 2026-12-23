@@ -14,7 +14,8 @@ import {
   SameDayConfig,
   SameDayProductKey,
 } from './sameDayConfig';
-import { BLACKOUT_DATES, isThanksgivingOrderWindow } from './delivery/cutoffs';
+import { getHolidayOrderWindow, isClosedDate } from './delivery/cutoffs';
+import { addDaysET, etPartsOf } from './delivery/timezone';
 
 export interface EasternTimeParts {
   /** ET hour 0..23 */
@@ -82,7 +83,7 @@ export function isSameDayWindowOpen(now: Date = new Date(), cfg: SameDayConfig =
   if (!cfg.enabled) return false;
   const { hour, minute, dayOfWeek, display } = getEasternTimeParts(now);
   const orderDate = display.slice(0, 10);
-  if (isThanksgivingOrderWindow(orderDate) || BLACKOUT_DATES.includes(orderDate)) return false;
+  if (getHolidayOrderWindow(orderDate) || isClosedDate(orderDate)) return false;
 
   // Same-Day add-on availability is intentionally broader than the shipping
   // timer's weekend-lock state. Keep this offer available on qualifying
@@ -101,7 +102,8 @@ export function isSameDayWindowOpen(now: Date = new Date(), cfg: SameDayConfig =
  */
 export function qualifiesForSaturdayDelivery(now: Date = new Date(), cfg: SameDayConfig = sameDayConfig): boolean {
   if (!isSameDayWindowOpen(now, cfg)) return false;
-  return getEasternTimeParts(now).dayOfWeek === 5; // Friday
+  const today = etPartsOf(now);
+  return today.dayOfWeek === 5 && !isClosedDate(addDaysET(today, 1).ymd);
 }
 
 export interface EligibilityItem {

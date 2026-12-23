@@ -1,6 +1,8 @@
 import React from 'react';
 import { Package, Truck } from 'lucide-react';
-import { useThanksgivingSchedule } from '@/hooks/useThanksgivingSchedule';
+import { useHolidaySchedule } from '@/hooks/useHolidaySchedule';
+import { THANKSGIVING_SCHEDULE } from '@/lib/delivery/cutoffs';
+import { yearEndDeliveryNotice } from '@/lib/delivery/messages';
 import HolidayDecorations from './HolidayDecorations';
 import styles from './PromoBanner.module.css';
 
@@ -23,7 +25,7 @@ export const isHolidayDeliveryNoticeActive = (now = Date.now()): boolean => (
 );
 
 const PromoBanner: React.FC<PromoBannerProps> = ({ showStandardPromo = false }) => {
-  const thanksgiving = useThanksgivingSchedule();
+  const thanksgiving = useHolidaySchedule() === THANKSGIVING_SCHEDULE;
   if (isHolidayDeliveryNoticeActive()) {
     return (
       <aside
@@ -35,7 +37,7 @@ const PromoBanner: React.FC<PromoBannerProps> = ({ showStandardPromo = false }) 
           <Truck className="h-5 w-5 shrink-0 text-white sm:h-6 sm:w-6" aria-hidden="true" />
           <span className={styles.copy}>
             <strong className="font-black">Holiday Delivery Schedule</strong>
-            {' — Orders placed Dec 23–27 will deliver Dec 29. Orders placed Dec 30–Jan 3 will deliver Jan 5.'}
+            {` — ${yearEndDeliveryNotice}`}
           </span>
         </div>
       </aside>

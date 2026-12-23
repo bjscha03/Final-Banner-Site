@@ -3,7 +3,8 @@
  * for Netlify functions. Keep this in sync with the TS originals.
  */
 
-const { BLACKOUT_DATES, isThanksgivingOrderWindow } = require('./delivery/cutoffs.cjs');
+const { getHolidayOrderWindow, isClosedDate } = require('./delivery/cutoffs.cjs');
+const { addDaysET, etPartsOf } = require('./delivery/timezone.cjs');
 
 const sameDayConfig = {
   enabled: true,
@@ -66,7 +67,7 @@ function isSameDayWindowOpen(now, cfg) {
   if (!cfg.enabled) return false;
   const p = getEasternTimeParts(now);
   const orderDate = p.display.slice(0, 10);
-  if (isThanksgivingOrderWindow(orderDate) || BLACKOUT_DATES.includes(orderDate)) return false;
+  if (getHolidayOrderWindow(orderDate) || isClosedDate(orderDate)) return false;
 
   // Keep add-on availability on qualifying weekdays (including Friday)
   // until the configured ET cutoff.
@@ -81,7 +82,8 @@ function qualifiesForSaturdayDelivery(now, cfg) {
   cfg = cfg || sameDayConfig;
   if (!isSameDayWindowOpen(now, cfg)) return false;
   // Friday production can ship for the paid Saturday delivery upgrade.
-  return getEasternTimeParts(now).dayOfWeek === 5;
+  const today = etPartsOf(now);
+  return today.dayOfWeek === 5 && !isClosedDate(addDaysET(today, 1).ymd);
 }
 
 function isProductEligible(productType, quantity, cfg) {
