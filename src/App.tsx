@@ -27,7 +27,9 @@ const PageLoader = () => (
 // Route-level splitting is important even for the homepage: paid-design traffic
 // must not download homepage, trade-show, and blog dependencies before
 // its configurator can render.
-const Index = lazy(() => import("./pages/Index"));
+// Wait for the same bounded asset-worker startup as the designer. A failed
+// homepage dependency must stay local instead of taking down the router.
+const Index = recoverableRoute(() => import("./pages/Index"), { page: 'home', Loading: PageLoader });
 const Design = recoverableRoute(() => import("./pages/Design"));
 // DesignEditor route removed — redirects to /design
 const DesignComplete = lazy(() => import("./pages/DesignComplete"));

@@ -26,7 +26,10 @@ function rememberFailedAsset(target: ManualRecoveryWindow, event: Event) {
   } catch { /* Ignore unrelated or malformed resource URLs. */ }
 }
 
-export function refreshFailedChunkAssets(target: ManualRecoveryWindow = window, signal?: AbortSignal): Promise<void> {
+/** True only after every requested asset was read successfully with its
+ * expected content type. A timeout, offline response or HTML fallback isn't
+ * evidence that a fresh document can load the same modules. */
+export function refreshFailedChunkAssets(target: ManualRecoveryWindow = window, signal?: AbortSignal): Promise<boolean> {
   // Safari can reject import() without firing an error on its modulepreload
   // link. In that case the DOM still identifies the current build's modules.
   // Refresh only those application assets; never guess a URL or execute text.
@@ -35,7 +38,7 @@ export function refreshFailedChunkAssets(target: ManualRecoveryWindow = window, 
       rememberFailedAsset(target, { target: element } as unknown as Event);
     }
   }
-  if (!target.fetch || !failedAssets.get(target)?.size || signal?.aborted) return Promise.resolve();
+  if (!target.fetch || !failedAssets.get(target)?.size || signal?.aborted) return Promise.resolve(false);
   // WebKit can retain failed module downloads across page navigation. Refresh
   // their HTTP cache entries before re-importing or replacing the document, without executing
   // fetched text. A bounded deadline still permits recovery during an outage.
@@ -43,20 +46,25 @@ export function refreshFailedChunkAssets(target: ManualRecoveryWindow = window, 
   return new Promise(resolve => {
     const controller = new AbortController();
     let finished = false;
-    const finish = () => {
+    const finish = (restored = false) => {
       if (finished) return;
       finished = true;
       clearTimeout(deadline);
       signal?.removeEventListener('abort', cancel);
-      resolve();
+      resolve(restored);
     };
     const cancel = () => { controller.abort(); finish(); };
     const deadline = setTimeout(() => { controller.abort(); finish(); }, 3000);
     signal?.addEventListener('abort', cancel, { once: true });
-    void Promise.allSettled([...failedAssets.get(target)!].map(async url => {
+    const assets = [...failedAssets.get(target)!];
+    void Promise.allSettled(assets.map(async url => {
       const response = await target.fetch!(url, { cache: 'reload', credentials: 'same-origin', signal: controller.signal });
-      await response.arrayBuffer();
-    })).then(finish);
+      const bytes = await response.arrayBuffer();
+      const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+      return response.status === 200 && !response.redirected && bytes.byteLength > 0 &&
+        (new URL(url).pathname.endsWith('.css') ? mime === 'text/css' : mime === 'application/javascript' || mime === 'text/javascript');
+    })).then(results => finish(assets.length === failedAssets.get(target)?.size &&
+      results.every(result => result.status === 'fulfilled' && result.value)));
   });
 }
 
@@ -117,7 +125,7 @@ export const isChunkRecoveryPending = (target: ManualRecoveryWindow = window): b
 
 /** Shared by Vite and React's boundary: caught lazy imports do not emit an
  * unhandledrejection. Preserve the URL/cart and bypass stale HTML on recovery. */
-export const attemptChunkRecovery = (target: ManualRecoveryWindow = window, options: { newerReleaseVerified?: boolean } = {}): boolean => {
+export const attemptChunkRecovery = (target: ManualRecoveryWindow = window, options: { newerReleaseVerified?: boolean; assetsRefreshed?: boolean } = {}): boolean => {
   if (isChunkRecoveryPending(target)) return true;
   const now = Date.now();
   const destination = new URL(target.location.href);
@@ -133,8 +141,8 @@ export const attemptChunkRecovery = (target: ManualRecoveryWindow = window, opti
   destination.searchParams.set('_botf_refresh', String(now));
   recoveringWindows.add(target);
   target.__botfRecoveryPending = true;
-  // Refreshing bytes from the previous deploy cannot repair a verified release mismatch.
-  if (options.newerReleaseVerified) target.location.replace(destination.toString());
+  // A new deploy or an already successful refresh needs no extra downloads.
+  if (options.newerReleaseVerified || options.assetsRefreshed) target.location.replace(destination.toString());
   else navigateAfterAssetRefresh(target, destination.toString());
   return true;
 };
