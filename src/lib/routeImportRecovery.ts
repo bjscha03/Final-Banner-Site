@@ -51,7 +51,7 @@ export async function loadRouteWithRecovery<T>(
   load: () => Promise<T>,
   signal: AbortSignal,
   onAttempt: (attempt: number) => void = () => {},
-  refresh: (signal: AbortSignal) => Promise<void> = signal => refreshFailedChunkAssets(window, signal),
+  refresh: (signal: AbortSignal) => Promise<void | boolean> = signal => refreshFailedChunkAssets(window, signal),
 ): Promise<T> {
   const routeUrl = typeof window === 'undefined' ? undefined : window.location.href;
   // The worker can retry a transient fetch only before import() sees it.
