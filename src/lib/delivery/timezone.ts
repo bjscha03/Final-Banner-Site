@@ -93,6 +93,12 @@ export function fromET(year: number, month: number, day: number, hour = 0, minut
   return new Date(Date.UTC(year, month - 1, day, hour + 5, minute, second));
 }
 
+/** Interpret a schedule's YYYY-MM-DD as midnight Eastern, even on UTC servers. */
+export function midnightET(ymd: string): Date {
+  const [year, month, day] = ymd.split('-').map(Number);
+  return fromET(year, month, day);
+}
+
 /**
  * Build a UTC `Date` for a given ET wall-clock day at the supplied
  * `(hour, minute)`, identified by `ETParts` (so callers can advance days

@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Package, Truck } from 'lucide-react';
 import { useCartStore } from '@/store/cart';
 import { useDeliveryCountdown } from '@/hooks/useDeliveryCountdown';
-import { getSpecialtyDeliveryEstimate, SPECIALTY_CUTOFF_LABEL, specialtyDateLabel } from '@/lib/delivery/specialty';
-import { formatCountdown } from '@/lib/delivery/messages';
+import { getSpecialtyDeliveryEstimate, specialtyDateLabel } from '@/lib/delivery/specialty';
+import { formatCountdown, specialtyShippingDetails } from '@/lib/delivery/messages';
 import type { ETParts } from '@/lib/delivery';
 
 function Dates({ ship, delivery, label }: { ship: ETParts; delivery: ETParts; label?: string }) {
@@ -43,7 +43,7 @@ export default function CheckoutDeliverySummary({ shippingPending = false }: { s
     {mixed && <p className="checkout-split-shipment-note">Your products may arrive separately.</p>}
     <details className="checkout-shipping-details">
       <summary>Shipping details &amp; carrier-delay policy</summary>
-      {hasSpecialty && <p><strong>Displays &amp; signs:</strong> Shipping is included in the price via FedEx Next-Day Air after production. Complete your order and artwork approval before {SPECIALTY_CUTOFF_LABEL}, Monday–Friday, for shipment the next business day. After the cutoff, allow one additional business day. Orders after Friday’s cutoff and over the weekend ship Tuesday. Holidays shift these dates to the next business days.</p>}
+      {hasSpecialty && <p><strong>Displays &amp; signs:</strong> Shipping is included in the price via FedEx Next-Day Air after production. {specialtyShippingDetails(specialty.holiday)}</p>}
       {hasRegular && <p><strong>Banners, yard signs &amp; car magnets:</strong> The dates shown reflect your selected production and delivery services. Next-Day Air transit begins after production.</p>}
       <p>We are not responsible for carrier delays caused by weather or other circumstances beyond our control.</p>
     </details>

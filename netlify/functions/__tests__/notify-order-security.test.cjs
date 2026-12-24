@@ -230,6 +230,31 @@ test('customer and admin order emails include the original expected delivery dat
   }
 });
 
+for (const [placedAt, shipment, delivery] of [
+  ['2026-12-23T12:05:00-05:00', 'Monday, Dec 28, 2026', 'Tuesday, Dec 29, 2026'],
+  ['2026-12-30T12:05:00-05:00', 'Monday, Jan 4, 2027', 'Tuesday, Jan 5, 2027'],
+  ['2027-01-03T23:59:59-05:00', 'Monday, Jan 4, 2027', 'Tuesday, Jan 5, 2027'],
+  ['2026-12-16T12:05:00-05:00', 'Thursday, Dec 17, 2026', 'Friday, Dec 18, 2026'],
+]) {
+  test(`customer and admin emails show the shipment and delivery dates for a banner ordered ${placedAt}`, async t => {
+    const originalTime = order.created_at;
+    t.after(() => { order.created_at = originalTime; });
+    order.created_at = placedAt;
+    orderItems = [{ ...secondItem, line_total_cents: order.subtotal_cents }];
+
+    const response = await notifier.handler({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ orderId: order.id }) });
+    assert.equal(response.statusCode, 200);
+    assert.equal(sentEmails.length, 2);
+    assert.ok(sentEmails.some(email => email.subject.includes('Order Confirmation')));
+    assert.ok(sentEmails.some(email => email.subject.includes('New Order')));
+    for (const email of sentEmails) {
+      const body = email.html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+      assert.ok(body.includes(`Expected delivery ${delivery}`), `${email.subject} should show delivery on ${delivery}`);
+      assert.ok(body.includes(`Expected shipment: ${shipment}`), `${email.subject} should show shipment on ${shipment}`);
+    }
+  });
+}
+
 test('both real order email paths include each saved realistic preview and retain print layouts', async () => {
   orderItems = [
     { ...item, final_render_url: 'https://res.cloudinary.com/dtrxl120u/image/upload/v1/first-proof.png' },

@@ -1,18 +1,6 @@
-/**
- * Delivery Time Helpers
- * 
- * All business logic runs in America/Kentucky/Louisville timezone.
- * User display is converted to their local timezone.
- * 
- * Algorithm:
- * 1. Check if current time is before cutoff on a business day
- * 2. If yes: production starts now, completes in 24h
- * 3. If no: production starts next business day at businessStartHour
- * 4. After production, add 1 business day for Next Day Air shipping
- * 5. Weekend/holiday handling: push to next Monday/business day
- */
-
-import { BLACKOUT_DATES as AUTHORITATIVE_BLACKOUT_DATES } from './delivery/cutoffs';
+/** Compatibility utilities for date formatting and custom production cutoffs. */
+import { BLACKOUT_DATES as AUTHORITATIVE_BLACKOUT_DATES, getHolidayOrderWindow, isClosedDate, STANDARD_CUTOFF } from './delivery/cutoffs';
+import { atETClock, etPartsOf, getDeliveryEstimate, getWeekdayEstimate } from './delivery/engine';
 
 // Business timezone for all calculations
 export const BUSINESS_TIMEZONE = 'America/Kentucky/Louisville';
@@ -23,13 +11,13 @@ export const BUSINESS_TIMEZONE = 'America/Kentucky/Louisville';
 export const BLACKOUT_DATES: string[] = AUTHORITATIVE_BLACKOUT_DATES;
 
 export interface DeliveryConfig {
-  cutoffHour: number;        // Default: 14 (2 PM ET)
+  cutoffHour: number;        // Eastern hour for a custom production cutoff
   businessStartHour: number; // Default: 9 (9 AM ET)
   blackoutDates?: string[];
 }
 
 export const DEFAULT_CONFIG: DeliveryConfig = {
-  cutoffHour: 14,
+  cutoffHour: STANDARD_CUTOFF.hour,
   businessStartHour: 9,
   blackoutDates: BLACKOUT_DATES,
 };
@@ -87,7 +75,7 @@ export function isWeekend(date: Date, timezone: string = BUSINESS_TIMEZONE): boo
  */
 export function isBlackoutDate(date: Date, blackoutDates: string[] = BLACKOUT_DATES): boolean {
   const dateStr = formatDateInTz(date, BUSINESS_TIMEZONE);
-  return blackoutDates.includes(dateStr);
+  return isClosedDate(dateStr, blackoutDates);
 }
 
 /**
@@ -178,74 +166,24 @@ export function setHourInBusinessTz(date: Date, targetHour: number): Date {
   return guess;
 }
 
-/**
- * Get the next cutoff time in business timezone
- * If before cutoff today (and it's a business day), returns today's cutoff
- * Otherwise returns next business day's cutoff
- */
-export function getNextCutoffTime(
-  now: Date,
-  config: DeliveryConfig = DEFAULT_CONFIG
-): Date {
-  const currentHour = getHourInTz(now, BUSINESS_TIMEZONE);
-  const currentMinutes = getMinutesInTz(now, BUSINESS_TIMEZONE);
-  const currentTimeInHours = currentHour + currentMinutes / 60;
-  
-  const isBizDay = isBusinessDay(now, BUSINESS_TIMEZONE, config.blackoutDates || []);
-  const beforeCutoff = currentTimeInHours < config.cutoffHour;
-  
-  if (isBizDay && beforeCutoff) {
-    // Today's cutoff
-    return setHourInBusinessTz(now, config.cutoffHour);
-  } else {
-    // Next business day's cutoff
-    const nextBizDay = getNextBusinessDay(now, config.blackoutDates || []);
-    return setHourInBusinessTz(nextBizDay, config.cutoffHour);
+// The default estimate and holiday overrides always follow checkout. Only
+// callers supplying a custom production cutoff use the legacy weekday rule.
+function estimateForConfig(now: Date, config?: DeliveryConfig) {
+  const current = etPartsOf(now);
+  const blackoutDates = config?.blackoutDates ?? BLACKOUT_DATES;
+  if (!config || config.cutoffHour === STANDARD_CUTOFF.hour || getHolidayOrderWindow(current.ymd)) {
+    return getDeliveryEstimate({ nowET: current, blackoutDates });
   }
+  return getWeekdayEstimate(current, config.cutoffHour, blackoutDates);
 }
 
-/**
- * Calculate estimated delivery date
- * Production: 24 hours (must complete on business day)
- * Shipping: Next business day
- */
-export function getEstimatedDeliveryDate(
-  orderTime: Date,
-  config: DeliveryConfig = DEFAULT_CONFIG
-): Date {
-  const currentHour = getHourInTz(orderTime, BUSINESS_TIMEZONE);
-  const currentMinutes = getMinutesInTz(orderTime, BUSINESS_TIMEZONE);
-  const currentTimeInHours = currentHour + currentMinutes / 60;
-  
-  const isBizDay = isBusinessDay(orderTime, BUSINESS_TIMEZONE, config.blackoutDates || []);
-  const beforeCutoff = currentTimeInHours < config.cutoffHour;
-  
-  let productionStart: Date;
-  
-  if (isBizDay && beforeCutoff) {
-    // Production starts immediately
-    productionStart = orderTime;
-  } else {
-    // Production starts next business day at business start hour
-    const nextBizDay = isBizDay 
-      ? getNextBusinessDay(orderTime, config.blackoutDates || [])
-      : ensureBusinessDay(orderTime, config.blackoutDates || []);
-    productionStart = setHourInBusinessTz(nextBizDay, config.businessStartHour);
-  }
-  
-  // Add 24 hours for production
-  let productionComplete = addHours(productionStart, 24);
-  
-  // If production completes on weekend/holiday, push to next business day 9 AM
-  if (!isBusinessDay(productionComplete, BUSINESS_TIMEZONE, config.blackoutDates || [])) {
-    const nextBizDay = ensureBusinessDay(productionComplete, config.blackoutDates || []);
-    productionComplete = setHourInBusinessTz(nextBizDay, config.businessStartHour);
-  }
-  
-  // Shipping: Next business day after production completes
-  const deliveryDate = getNextBusinessDay(productionComplete, config.blackoutDates || []);
-  
-  return deliveryDate;
+export function getNextCutoffTime(now: Date, config?: DeliveryConfig): Date {
+  return estimateForConfig(now, config).cutoffTime;
+}
+
+export function getEstimatedDeliveryDate(orderTime: Date, config?: DeliveryConfig): Date {
+  const { deliveryDate } = estimateForConfig(orderTime, config);
+  return atETClock(deliveryDate, config?.businessStartHour ?? 12);
 }
 
 /**

@@ -1,6 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSpecialtyDeliveryEstimate, specialtyDateLabel } from '@/lib/delivery/specialty';
 const mocks = vi.hoisted(() => ({ cart: { items: [{product_type: 'banner'}], sameDayHitService: false, saturdayDelivery: false }, countdown: vi.fn() }));
 vi.mock('@/store/cart', () => ({useCartStore: () => mocks.cart}));
@@ -8,7 +8,10 @@ vi.mock('@/hooks/useDeliveryCountdown', () => ({useDeliveryCountdown: mocks.coun
 import CheckoutDeliverySummary from './CheckoutDeliverySummary';
 import CheckoutPaymentBar from './CheckoutPaymentBar';
 
+afterEach(() => { vi.useRealTimers(); });
 beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-10-20T12:00:00Z'));
   mocks.cart.items = [{product_type: 'banner'}];
   mocks.cart.sameDayHitService = false;
   mocks.cart.saturdayDelivery = false;

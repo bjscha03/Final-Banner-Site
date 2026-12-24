@@ -58,6 +58,9 @@ export const POST: APIRoute = async ({ request }) => {
       to: order.customer_email,
       order: {
         id: order.id,
+        created_at: order.created_at,
+        same_day_hit_service: order.same_day_hit_service,
+        saturday_delivery: order.saturday_delivery,
         orderNumber: order.id ? order.id.slice(-8).toUpperCase() : 'UNKNOWN',
         customerName: order.customer_name || 'Customer',
         items: itemRows.map((item: any) => {
@@ -80,6 +83,8 @@ export const POST: APIRoute = async ({ request }) => {
               ].filter(Boolean).join(' • ');
           return {
             name: itemName,
+            product_type: item.product_type,
+            design_service_enabled: item.design_service_enabled,
             quantity: item.quantity,
             price: item.line_total_cents / 100,
             options,

@@ -8,6 +8,7 @@ import { getItemDisplayName, isYardSignItem, normalizeOrderItemDisplay, type Nor
 import { formatShippingAddress, hasShippingAddress, normalizeShippingAddress } from '@/lib/shipping-address';
 import { getDisplayOrderTotalCents } from '@/lib/order-totals';
 import YardSignDesignList from '@/components/orders/YardSignDesignList';
+import OrderDeliveryEstimate from '@/components/orders/OrderDeliveryEstimate';
 import { hasYardSignBreakdown } from '@/lib/yardSignDesigns';
 import OrderItemPreview from '@/components/preview/OrderItemPreview';
 import { authorizedHeaders } from '@/lib/serverAuth';
@@ -64,6 +65,8 @@ interface Order {
   applied_discount_cents?: number;
   applied_discount_label?: string;
   applied_discount_type?: string;
+  same_day_hit_service?: boolean;
+  saturday_delivery?: boolean;
   same_day_fee_cents?: number;
   saturday_fee_cents?: number;
   shipping_name?: string | null;
@@ -257,6 +260,7 @@ const OrderDetail: React.FC = () => {
                 <span className="text-gray-600">Total:</span>
                 <span className="font-medium">{formatCurrency(getDisplayOrderTotalCents(order as any))}</span>
               </div>
+              <OrderDeliveryEstimate order={order} customerView />
               {normalizeTrackingEntries(order).length > 0 && (
                 <div className="min-w-0 rounded-md border border-gray-200 bg-gray-50 p-3">
                   <div className="mb-1 flex items-center gap-2"><Truck className="h-4 w-4 text-gray-400" /><span className="text-gray-600">Tracking:</span></div>

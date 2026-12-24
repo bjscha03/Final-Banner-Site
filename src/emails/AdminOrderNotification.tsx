@@ -1,4 +1,5 @@
 import React from 'react';
+import OrderDeliverySection from './OrderDeliverySection';
 import {
   Html,
   Head,
@@ -20,6 +21,7 @@ interface AdminOrderNotificationProps {
     email: string;
     items: Array<{
       name: string;
+      product_type?: string;
       quantity: number;
       price: number;
       options: string;
@@ -44,6 +46,8 @@ interface AdminOrderNotificationProps {
     shipping_zip?: string | null;
     shipping_country?: string | null;
     created_at?: string;
+    same_day_hit_service?: boolean;
+    saturday_delivery?: boolean;
   };
   invoiceUrl: string;
 }
@@ -107,6 +111,8 @@ export default function AdminOrderNotification({ order, invoiceUrl }: AdminOrder
               </div>
             </div>
           </Section>
+
+          <OrderDeliverySection order={order} />
 
           {/* Order Details */}
           <Section style={content}>

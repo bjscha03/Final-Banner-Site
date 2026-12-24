@@ -1,4 +1,5 @@
 const { neon } = require('@neondatabase/serverless');
+const { renderOrderDeliveryEstimate } = require('../order-delivery-email.cjs');
 const { requireAdmin } = require('../server-auth.cjs');
 const { getItemDisplayName, getEmailItemOptions, normalizeOrderItemDisplay } = require('./product-display-helpers.cjs');
 const {
@@ -46,6 +47,7 @@ async function sendEmail(type, payload) {
         bodyHtml: `
           <p style="margin:0 0 12px;font-size:15px;color:#334155;">Hi ${escapeHtml(names.firstName)},</p>
           <p style="margin:0 0 14px;font-size:14px;color:#334155;">Thank you for your order. We’ll send tracking details as soon as your order ships.</p>
+          ${renderOrderDeliveryEstimate(payload.order)}
           ${renderItems(payload.order.items || [])}
           ${renderTotals({ subtotal: payload.order.subtotal, tax: payload.order.tax, total: payload.order.total, discountCents: payload.order.discountCents, discountLabel: payload.order.discountLabel })}
           ${renderAddress(payload.order)}
@@ -192,10 +194,15 @@ exports.handler = async (event) => {
       to: order.email,
       order: {
         id: order.id,
+        created_at: order.created_at,
+        same_day_hit_service: order.same_day_hit_service,
+        saturday_delivery: order.saturday_delivery,
         number: order.id ? order.id.slice(-8).toUpperCase() : 'UNKNOWN',
         customerName: order.customer_name || 'Customer',
         items: itemRows.map((item) => ({
           ...normalizeOrderItemDisplay(item),
+          product_type: item.product_type,
+          design_service_enabled: item.design_service_enabled,
           name: getItemDisplayName(item),
           quantity: item.quantity,
           price: item.line_total_cents / 100,

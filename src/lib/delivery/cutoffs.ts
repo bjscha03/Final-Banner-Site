@@ -22,28 +22,36 @@ export const HIT_OPEN  = { hour: 22, minute: 1 } as const;
 /** Window closes AT 1:00 PM ET (exclusive). 1:00:00 PM ET is closed. */
 export const HIT_CLOSE = { hour: 13, minute: 0 } as const;
 
-/** Signs365 holiday schedule, scoped to orders placed in Eastern Time.
- * Wednesday is an order cutoff, not a carrier blackout: earlier orders can
- * still ship Wednesday. Displays/signs retain their separate production rules.
+/**
+ * Eastern order dates, inclusive start and exclusive end. Orders in each
+ * window ship on the first operating day at or after the end of the window.
+ * Earlier orders may still ship during a window (e.g. Dec 22 → Dec 23).
  */
 export const THANKSGIVING_SCHEDULE = {
-  startDate: '2026-11-25',
-  endDateExclusive: '2026-11-30',
-  shipAt: '2026-11-30T17:00:00Z',
-  resumesAt: '2026-11-30T05:00:00Z',
+  startDate: '2026-11-25', endDateExclusive: '2026-11-30', includesSpecialty: false,
 } as const;
 
-export function isThanksgivingOrderWindow(ymd: string): boolean {
-  return ymd >= THANKSGIVING_SCHEDULE.startDate && ymd < THANKSGIVING_SCHEDULE.endDateExclusive;
+export const YEAR_END_ORDER_WINDOWS = [
+  { startDate: '2026-12-23', endDateExclusive: '2026-12-28', includesSpecialty: true },
+  { startDate: '2026-12-30', endDateExclusive: '2027-01-04', includesSpecialty: true },
+] as const;
+
+const HOLIDAY_ORDER_WINDOWS = [THANKSGIVING_SCHEDULE, ...YEAR_END_ORDER_WINDOWS];
+
+export function getHolidayOrderWindow(ymd: string) {
+  return HOLIDAY_ORDER_WINDOWS.find(w => ymd >= w.startDate && ymd < w.endDateExclusive);
 }
 
-/**
- * Holidays that should be treated like weekends — production cannot occur,
- * shipments do not move. Format: 'YYYY-MM-DD' anchored to ET.
- */
+export function isThanksgivingOrderWindow(ymd: string): boolean {
+  return getHolidayOrderWindow(ymd) === THANKSGIVING_SCHEDULE;
+}
+
+/** Full production and carrier closures, including transit for earlier orders. */
 export const BLACKOUT_DATES: string[] = [
-  // '2026-01-01', // New Year's Day
-  '2026-09-07', // Labor Day (production/carrier blackout)
+  '2026-09-07', // Labor Day
   '2026-11-26', // Thanksgiving
-  // '2026-12-25', // Christmas
 ];
+
+export function isClosedDate(ymd: string, blackoutDates = BLACKOUT_DATES): boolean {
+  return ymd.endsWith('-12-25') || ymd.endsWith('-01-01') || blackoutDates.includes(ymd);
+}

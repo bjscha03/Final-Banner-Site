@@ -1,5 +1,6 @@
-import { BLACKOUT_DATES } from './cutoffs';
-import { addDaysET, atETClock, etPartsOf, type ETParts } from './timezone';
+import { BLACKOUT_DATES, getHolidayOrderWindow } from './cutoffs';
+import { getDeliveryEstimate, getWeekdayEstimate } from './engine';
+import { etPartsOf, type ETParts } from './timezone';
 
 // Displays/signs use their own schedule. Do not change the banner engine's
 // 10 PM cutoff, weekend production, HIT or Saturday delivery rules.
@@ -10,20 +11,17 @@ export const SPECIALTY_CUTOFF_LABEL = '2 p.m. Pacific / 5 p.m. Eastern';
 
 export function getSpecialtyDeliveryEstimate(now = new Date(), blackoutDates = BLACKOUT_DATES) {
   const current = etPartsOf(now);
-  const businessDay = (day: ETParts) => day.dayOfWeek !== 0 && day.dayOfWeek !== 6 && !blackoutDates.includes(day.ymd);
-  const nextBusinessDay = (day: ETParts) => {
-    let next = addDaysET(day, 1);
-    while (!businessDay(next)) next = addDaysET(next, 1);
-    return next;
-  };
-  const beforeCutoff = businessDay(current) && current.hour < SPECIALTY_CUTOFF_HOUR_ET;
-  const processingDate = beforeCutoff ? current : nextBusinessDay(current);
-  const cutoffTime = atETClock(processingDate, SPECIALTY_CUTOFF_HOUR_ET);
-  const shipDate = nextBusinessDay(processingDate);
-  const deliveryDate = nextBusinessDay(shipDate);
+  if (getHolidayOrderWindow(current.ymd)?.includesSpecialty) {
+    const { shipDate, deliveryDate, cutoffTime } = getDeliveryEstimate({ nowET: current, blackoutDates });
+    return {
+      holiday: true, cutoffTime, processingDate: shipDate, shipDate, deliveryDate,
+      remainingMs: Math.max(0, cutoffTime.getTime() - now.getTime()),
+    };
+  }
+  const estimate = getWeekdayEstimate(current, SPECIALTY_CUTOFF_HOUR_ET, blackoutDates);
   return {
-    cutoffTime, processingDate, shipDate, deliveryDate,
-    remainingMs: Math.max(0, cutoffTime.getTime() - now.getTime()),
+    holiday: false, ...estimate,
+    remainingMs: Math.max(0, estimate.cutoffTime.getTime() - now.getTime()),
   };
 }
 

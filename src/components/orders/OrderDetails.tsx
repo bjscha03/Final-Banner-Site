@@ -423,7 +423,7 @@ const OrderDetails: React.FC<OrderDetailsProps> = ({ order, trigger, onUploadFin
               </div>
             </div>
 
-          {isAdminUser && <OrderDeliveryEstimate order={order} />}
+          <OrderDeliveryEstimate order={order} customerView={!isAdminUser} />
           {/* Shipping Address - Admin Only */}
           {isAdminUser && hasAddress && (
             <div className="bg-green-50 border border-green-200 rounded-lg p-4">

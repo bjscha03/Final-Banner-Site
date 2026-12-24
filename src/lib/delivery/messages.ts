@@ -4,7 +4,26 @@
  * data layer that can be unit-tested independently of UI strings.
  */
 
-import { DeliveryEstimate, formatWeekdayLong } from './engine';
+import { SPECIALTY_CUTOFF_LABEL } from './specialty';
+import { YEAR_END_ORDER_WINDOWS } from './cutoffs';
+import { DeliveryEstimate, formatWeekdayLong, getDeliveryEstimate } from './engine';
+import { addDaysET, ET_TIME_ZONE, etPartsOf, midnightET } from './timezone';
+
+/** Keep the promo bar's promises tied to the checkout calendar. */
+const monthDay = new Intl.DateTimeFormat('en-US', { timeZone: ET_TIME_ZONE, month: 'short', day: 'numeric' });
+export const yearEndDeliveryNotice = YEAR_END_ORDER_WINDOWS.map(window => {
+  const start = etPartsOf(midnightET(window.startDate));
+  const last = addDaysET(etPartsOf(midnightET(window.endDateExclusive)), -1);
+  const endLabel = start.month === last.month ? last.day : monthDay.format(last.date);
+  const { deliveryDate } = getDeliveryEstimate({ nowET: start });
+  return `Orders placed ${monthDay.format(start.date)}–${endLabel} will deliver ${monthDay.format(deliveryDate.date)}.`;
+}).join(' ');
+
+export function specialtyShippingDetails(holiday: boolean) {
+  return holiday
+    ? 'Holiday dates assume timely artwork approval.'
+    : `Complete your order and artwork approval before ${SPECIALTY_CUTOFF_LABEL}, Monday–Friday, for shipment the next business day. After the cutoff, allow one additional business day. Orders after Friday’s cutoff and over the weekend ship Tuesday. Holidays shift these dates to the next business days.`;
+}
 
 /** Format milliseconds → "HH:MM:SS" (clamped at zero). */
 export function formatCountdown(ms: number): string {

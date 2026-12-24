@@ -325,10 +325,16 @@ export async function sendOrderConfirmation(order: any, customerEmail: string): 
       to: customerEmail,
       order: {
         id: order.id,
+        created_at: order.created_at,
+        same_day_hit_service: order.same_day_hit_service,
+        saturday_delivery: order.saturday_delivery,
         number: order.id.slice(-8).toUpperCase(),
         customerName: order.customer_name || 'Customer',
         items: order.items.map((item: any) => {
-          if(item.product_type==='specialty')return {name:getItemDisplayName(item),quantity:item.quantity,price:item.line_total_cents/100,options:getEmailItemOptions(item)};
+          if (item.product_type === 'specialty') return {
+            name: getItemDisplayName(item), quantity: item.quantity, price: item.line_total_cents / 100,
+            options: getEmailItemOptions(item), product_type: item.product_type, design_service_enabled: item.design_service_enabled,
+          };
           const isYardSign = item.product_type === 'yard_sign';
             const itemName = isYardSign
               ? 'Custom Yard Sign 24" × 18"'
@@ -352,6 +358,8 @@ export async function sendOrderConfirmation(order: any, customerEmail: string): 
               ].filter(Boolean).join(' • ');
           return {
             name: itemName,
+            product_type: item.product_type,
+            design_service_enabled: item.design_service_enabled,
             quantity: item.quantity,
             price: item.line_total_cents / 100,
             options,

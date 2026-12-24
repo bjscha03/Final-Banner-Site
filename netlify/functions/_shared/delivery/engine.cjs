@@ -8,6 +8,7 @@ exports.isHitAvailable = isHitAvailable;
 exports.getStandardShipDate = getStandardShipDate;
 exports.getHitShipDate = getHitShipDate;
 exports.getDeliveryDate = getDeliveryDate;
+exports.getWeekdayEstimate = getWeekdayEstimate;
 exports.formatWeekdayLong = formatWeekdayLong;
 exports.getDeliveryEstimate = getDeliveryEstimate;
 const timezone_1 = require("./timezone.cjs");
@@ -20,7 +21,7 @@ function isWeekendDay(dayOfWeek) {
     return dayOfWeek === 0 || dayOfWeek === 6;
 }
 function isBlackout(parts, blackoutDates) {
-    return blackoutDates.includes(parts.ymd);
+    return (0, cutoffs_1.isClosedDate)(parts.ymd, blackoutDates);
 }
 function isBusinessDay(parts, blackoutDates = cutoffs_1.BLACKOUT_DATES) {
     return !isWeekendDay(parts.dayOfWeek) && !isBlackout(parts, blackoutDates);
@@ -53,7 +54,7 @@ function isCalendarWeekendLock(parts) {
     return false;
 }
 function isWeekendLock(parts, blackoutDates = cutoffs_1.BLACKOUT_DATES) {
-    if ((0, cutoffs_1.isThanksgivingOrderWindow)(parts.ymd))
+    if ((0, cutoffs_1.getHolidayOrderWindow)(parts.ymd))
         return true;
     if (isBlackout(parts, blackoutDates))
         return true;
@@ -71,8 +72,9 @@ function isHitAvailable(parts, blackoutDates = cutoffs_1.BLACKOUT_DATES) {
     return isHitWindowOpen(parts) && !isWeekendLock(parts, blackoutDates);
 }
 function getStandardShipDate(now, blackoutDates = cutoffs_1.BLACKOUT_DATES) {
-    if ((0, cutoffs_1.isThanksgivingOrderWindow)(now.ymd)) {
-        return ensureBusinessDay((0, timezone_1.etPartsOf)(new Date(cutoffs_1.THANKSGIVING_SCHEDULE.shipAt)), blackoutDates);
+    const holiday = (0, cutoffs_1.getHolidayOrderWindow)(now.ymd);
+    if (holiday) {
+        return ensureBusinessDay((0, timezone_1.etPartsOf)((0, timezone_1.midnightET)(holiday.endDateExclusive)), blackoutDates);
     }
     if (isWeekendLock(now, blackoutDates)) {
         if (!isCalendarWeekendLock(now)) {
@@ -107,9 +109,20 @@ function getHitShipDate(now, blackoutDates = cutoffs_1.BLACKOUT_DATES) {
 function getDeliveryDate(shipDate, blackoutDates = cutoffs_1.BLACKOUT_DATES) {
     return nextBusinessDay(shipDate, blackoutDates);
 }
+function getWeekdayEstimate(now, cutoffHour, blackoutDates = cutoffs_1.BLACKOUT_DATES) {
+    const processingDate = isBusinessDay(now, blackoutDates) && now.hour < cutoffHour
+        ? now : nextBusinessDay(now, blackoutDates);
+    const shipDate = nextBusinessDay(processingDate, blackoutDates);
+    return {
+        processingDate, shipDate,
+        cutoffTime: (0, timezone_1.atETClock)(processingDate, cutoffHour),
+        deliveryDate: getDeliveryDate(shipDate, blackoutDates),
+    };
+}
 function computeNextCutoff(now, state, blackoutDates) {
-    if ((0, cutoffs_1.isThanksgivingOrderWindow)(now.ymd)) {
-        return { at: new Date(cutoffs_1.THANKSGIVING_SCHEDULE.resumesAt), kind: 'weekend_unlock_mon' };
+    const holiday = (0, cutoffs_1.getHolidayOrderWindow)(now.ymd);
+    if (holiday) {
+        return { at: (0, timezone_1.midnightET)(holiday.endDateExclusive), kind: 'weekend_unlock_mon' };
     }
     if (state === 'weekend_lock') {
         let p = (0, timezone_1.addDaysET)(now, 1);
@@ -151,7 +164,7 @@ function getDeliveryEstimate(input = {}) {
     const now = input.nowET ?? (0, timezone_1.nowET)();
     const isHitSelected = !!input.isHitSelected;
     const fridayHitSelected = isHitSelected && now.dayOfWeek === 5
-        && !(0, cutoffs_1.isThanksgivingOrderWindow)(now.ymd)
+        && !(0, cutoffs_1.getHolidayOrderWindow)(now.ymd)
         && cmpClock(now, cutoffs_1.HIT_CLOSE) < 0 && isBusinessDay(now, blackoutDates);
     const weekendLock = isWeekendLock(now, blackoutDates) && !fridayHitSelected;
     const hitWindowOpen = isHitWindowOpen(now);
