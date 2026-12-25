@@ -4,7 +4,7 @@ import {fixture} from './tests/holiday-fixture.mjs';
 import {runWorker} from './worker.mjs';
 import {BOF_SENDER} from './identity.mjs';
 
-const live={CONTEXT:'production',DANIEL_AGENT_MODE:'live',DANIEL_CUTOVER_APPROVED:'true',DANIEL_SENDER_EMAIL:BOF_SENDER};
+const live={CONTEXT:'production',DANIEL_AGENT_MODE:'live',DANIEL_CUTOVER_APPROVED:'true',DANIEL_SENDER_EMAIL:BOF_SENDER,DANIEL_ALLOWED_HOST:'fixture.test',DANIEL_SESSION_SECRET:'fixture-test-signing-secret'};
 const monday=Date.parse('2026-12-21T13:00:00Z');
 const day=86400000,slot=900000;
 const first=monday+45*slot;
