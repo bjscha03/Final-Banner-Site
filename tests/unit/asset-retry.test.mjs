@@ -50,6 +50,35 @@ test('network and transient HTTP failures retry the original request once, bypas
   }
 });
 
+test('only a rejected anonymous deploy CORS fetch retries without inherited headers', async () => {
+  const headers = new Headers({ 'Cache-Control': 'no-cache' });
+  const options = { headers, mode: 'cors', credentials: 'same-origin' };
+  for (const [url, overrides, firstStatus, clean] of [
+    [deploy + asset, {}, 0, true],
+    [deploy + asset, { credentials: 'omit' }, 0, true],
+    [deploy + asset, {}, 503, false],
+    [site + asset, {}, 0, false],
+    [deploy + asset, { mode: 'no-cors' }, 0, false],
+    [deploy + asset, { credentials: 'include' }, 0, false],
+    [deploy + asset, { headers: new Headers({ Authorization: 'fixture' }) }, 0, false],
+  ]) {
+    const fetch = test.mock.fn(async () => new Response('export default 1'));
+    fetch.mock.mockImplementationOnce(async () => {
+      if (firstStatus) return new Response('', { status: firstStatus });
+      throw new TypeError('Failed to fetch');
+    });
+    const { request, result } = worker(fetch)(url, { ...options, ...overrides });
+    await result;
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.equal(fetch.mock.calls[0].arguments.length, 1);
+    assert.equal(fetch.mock.calls[1].arguments[0], request);
+    const init = fetch.mock.calls[1].arguments[1];
+    assert.equal(init.cache, 'reload');
+    assert.equal('headers' in init, clean);
+    if (clean) assert.deepEqual(Object.keys(init.headers), []);
+  }
+});
+
 test('a persistent failure reaches the caller after one retry', async () => {
   const error = new TypeError('Failed to fetch');
   const fetch = test.mock.fn(async () => { throw error; });

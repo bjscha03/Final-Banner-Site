@@ -244,6 +244,44 @@ it('labels an in-page route retry without claiming a page crash or document relo
   expect(sent.details).toMatchObject({ recoveryAttempted: true, recovery: 'route_retry' });
 });
 
+it.each([0, 1, 3])('keeps the blog import error and retry when %i resource errors arrive first', async before => {
+  window.history.replaceState({}, '', '/blog/birthday-banner-size-guide');
+  const { reportSiteIssue, reportPageIssue, flushSiteIssues } = await import('./siteIssueReporter');
+  const { handleChunkFailureLocally } = await import('./chunkRecovery');
+  const assets = ['/assets/BlogPostPage-BdOPoP80.js', '/assets/index-BKD8Dact.js', '/assets/posts-JN2Ug6dM.js'];
+  const resourceError = (source: string) => reportSiteIssue('page_error', {
+    phase: 'asset_load', source, errorMessage: 'A required site asset failed to load.',
+  });
+  assets.slice(0, before).forEach(resourceError);
+  const message = 'Failed to fetch dynamically imported module: ' + assets[0];
+  const error = new TypeError(message);
+  handleChunkFailureLocally(error);
+  reportPageIssue('page_error', error);
+  assets.slice(before).forEach(resourceError);
+  await flushSiteIssues();
+  expect(fetch).toHaveBeenCalledOnce();
+  const sent = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+  expect(sent).toMatchObject({
+    kind: 'page_error', page: '/blog/birthday-banner-size-guide',
+    details: {
+      phase: 'asset_load', errorName: 'TypeError', errorMessage: message,
+      recovery: 'route_retry', recoveryAttempted: true,
+      source: assets[0], assetCount: 3, assetSources: assets.join('\n'),
+    },
+  });
+});
+
+it('does not infer a retry from multiple resource errors alone', async () => {
+  const { reportSiteIssue, flushSiteIssues } = await import('./siteIssueReporter');
+  for (const source of ['/assets/one.js', '/assets/two.js']) {
+    reportSiteIssue('page_error', { phase: 'asset_load', source, errorMessage: 'A required site asset failed to load.' });
+  }
+  await flushSiteIssues();
+  const { details } = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+  expect(details).toMatchObject({ recoveryAttempted: false, assetCount: 2 });
+  expect(details.recovery).toBeUndefined();
+});
+
 it('reports route timeout stage, budget, attempt and actual handled recovery', async () => {
   const { loadRouteWithRecovery, RouteImportTimeout, ROUTE_IMPORT_TIMEOUT_MS } = await import('./routeImportRecovery');
   const { reportPageIssue } = await import('./siteIssueReporter');
