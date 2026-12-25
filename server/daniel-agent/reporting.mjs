@@ -26,7 +26,7 @@ export async function report(sql, day = easternDate(new Date())) {
     pendingApprovals: pending.count,
     overdueActions: overdue.count,
     suppressed: suppressed.count,
-    health: { workerFailures24h: workerFailures.count, lastCompletedRunAt: lastRun.at },
+    health: { workerFailures24h: workerFailures.count, lastCompletedRunAt: lastRun?.at ?? null },
     escalations,
     note: "Sent means Gmail accepted the message, not confirmed delivery. Gmail test sends go only to controlled owner inboxes and are excluded from sales sends. Won is a CRM stage, not recorded revenue. Simulated messages never leave the preview.",
   };
