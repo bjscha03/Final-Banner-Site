@@ -12,6 +12,8 @@ import { sendGmail, listGmail, getGmail, header, gmailRequest } from "./gmail.mj
 import { nextBusinessFollowup } from "./scheduling.mjs";
 import { audit } from "./store.mjs";
 import { prepareBusinessOffer, businessOfferBody } from './business-offer.mjs';
+import { unsubscribeUrl } from './unsubscribe.mjs';
+import { followupDueAt } from './scheduling.mjs';
 export async function finish(sql, m, result, preview) {
   const status = preview ? "simulated" : "sent";
   await sql.transaction([
@@ -21,8 +23,17 @@ export async function finish(sql, m, result, preview) {
   if (["intro", "followup"].includes(m.kind)) {
     const [stats] =
       await sql`SELECT count(*)::int AS n FROM daniel_sales.messages WHERE contact_id=${m.contact_id} AND kind='followup' AND status IN ('sent','simulated')`;
-    if (stats.n < 2 && m.ai_metadata?.batch !== "holiday-2026")
-      await sql`INSERT INTO daniel_sales.tasks(contact_id,opportunity_id,kind,due_at,note,dedupe_key) SELECT ${m.contact_id},${m.opportunity_id},'followup',${nextBusinessFollowup(new Date())},'Prepare follow-up if still unanswered',${"followup:" + m.id} WHERE NOT EXISTS(SELECT 1 FROM daniel_sales.contacts p WHERE p.account_id=(SELECT account_id FROM daniel_sales.contacts WHERE id=${m.contact_id}) AND p.replied_at IS NOT NULL) ON CONFLICT(dedupe_key) DO NOTHING`;
+    if (stats.n < 3 && m.ai_metadata?.batch !== "holiday-2026") {
+      // Cadence: touch 2 at +4 business days, touch 3 at +9, breakup at +16,
+      // cumulative from the first outbound touch; four touches total, then stop.
+      const [first] =
+        await sql`SELECT coalesce(sent_at,created_at) AS at FROM daniel_sales.messages WHERE contact_id=${m.contact_id} AND direction='outbound' AND kind IN ('intro','followup') AND status IN ('sent','simulated') ORDER BY coalesce(sent_at,created_at) ASC LIMIT 1`;
+      const touchNumber = stats.n + 2;
+      const note = touchNumber >= 4
+        ? 'Final follow-up (breakup touch): close the loop politely. No further touches after this one.'
+        : 'Prepare follow-up touch ' + touchNumber + ' of 4 if still unanswered. Fresh angle or added value, never a bare bump.';
+      await sql`INSERT INTO daniel_sales.tasks(contact_id,opportunity_id,kind,due_at,note,dedupe_key) SELECT ${m.contact_id},${m.opportunity_id},'followup',${followupDueAt(first?.at || new Date(), stats.n)},${note},${"followup:" + m.id} WHERE NOT EXISTS(SELECT 1 FROM daniel_sales.contacts p WHERE p.account_id=(SELECT account_id FROM daniel_sales.contacts WHERE id=${m.contact_id}) AND p.replied_at IS NOT NULL) ON CONFLICT(dedupe_key) DO NOTHING`;
+    }
     if (!preview)
       await sql`UPDATE daniel_sales.opportunities SET stage='contacted',next_action='Review response or scheduled follow-up',next_action_at=${nextBusinessFollowup(new Date())} WHERE id=${m.opportunity_id} AND stage IN ('researched','qualified','contacted')`;
   }
@@ -200,9 +211,10 @@ export async function dispatch(
           if (!gmailTestRecipients(env).includes(recipient.toLowerCase())) throw Error("Test recipient permission expired");
           await sql`UPDATE daniel_sales.messages SET ai_metadata=ai_metadata || '{"gmail_test":true}'::jsonb WHERE id=${m.id}`;
         }
-        const html = renderSalesEmail(deliveryBody);
+        const unsub = unsubscribeUrl(recipient, env);
+        const html = renderSalesEmail(deliveryBody, { unsubscribeUrl: unsub });
         const result = await send(token, {
-          from: "Daniel | Banners On The Fly <" + env.DANIEL_SENDER_EMAIL + ">",
+          from: "Brandon Schaefer <" + env.DANIEL_SENDER_EMAIL + ">",
           to: recipient,
           replyTo: BOF_SENDER,
           subject: m.subject,
@@ -211,6 +223,8 @@ export async function dispatch(
           messageId: m.reply_to_id,
           references: m.reply_to_id,
           rfcMessageId: m.rfc_message_id,
+          listUnsubscribe: unsub,
+          listUnsubscribePost: "List-Unsubscribe=One-Click",
         });
         // Record Gmail acceptance before canonical-header reconciliation so
         // uncertain outcomes cannot cause an automatic duplicate resend.

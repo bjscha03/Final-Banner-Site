@@ -123,7 +123,7 @@ test('isolated dispatch accepts only 28 exact approvals, one per slot, 25+3 acro
     const now=new Date(time);
     await setClock(now);
     const result=await dispatch(sql,{DANIEL_AGENT_MODE:'live',DANIEL_CUTOVER_APPROVED:'true',CONTEXT:'production',
-      DANIEL_SENDER_EMAIL:'info@bannersonthefly.com'},'fixture',{
+      DANIEL_SENDER_EMAIL:'info@bannersonthefly.com',DANIEL_ALLOWED_HOST:'fixture.test',DANIEL_SESSION_SECRET:'fixture-test-signing-secret'},'fixture',{
       now,promoSql:sql,verifyIdentity:async()=>{},request:async()=>assert.fail('No external requests'),
       send:async(_token,mail)=>{accepted.push(mail);return {id:'stub-'+accepted.length,threadId:'thread-'+accepted.length};},
       getMessage:async()=>({payload:{headers:[{name:'Message-ID',value:'<fixture@test>'}]}}),
@@ -176,7 +176,7 @@ test('a copied message or a change of recipient after claim never reaches the pr
   intercepted.transaction=sql.transaction;
   let calls=0;
   const result=await dispatch(intercepted,{DANIEL_AGENT_MODE:'live',DANIEL_CUTOVER_APPROVED:'true',
-    CONTEXT:'production',DANIEL_SENDER_EMAIL:'info@bannersonthefly.com'},'fixture',{
+    CONTEXT:'production',DANIEL_SENDER_EMAIL:'info@bannersonthefly.com',DANIEL_ALLOWED_HOST:'fixture.test',DANIEL_SESSION_SECRET:'fixture-test-signing-secret'},'fixture',{
     now:new Date(opening),promoSql:sql,verifyIdentity:async()=>{},send:async()=>{calls++;},
   });
   assert.equal(calls,0);

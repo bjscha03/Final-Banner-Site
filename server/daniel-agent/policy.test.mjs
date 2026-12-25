@@ -25,7 +25,11 @@ test('weekends do not send',()=>{
 });
 test('replies and repeated followups are suppressed',()=>{
  assert.equal(eligibleSend({contact:{...contact,replied:true},kind:'followup',now:monday,verifiedSource:true}).reason,'reply_received');
- assert.equal(eligibleSend({contact,kind:'followup',now:monday,verifiedSource:true,unansweredFollowups:2}).reason,'followup_limit');
+ // Spec section 2b cap: four total touches (intro + three follow-ups).
+ // At 2 prior unanswered follow-ups the next send is the breakup (touch 4)
+ // and is allowed; at 3 it would be a fifth touch and hits the limit.
+ assert.equal(eligibleSend({contact,kind:'followup',now:monday,verifiedSource:true,unansweredFollowups:2}).ok,true);
+ assert.equal(eligibleSend({contact,kind:'followup',now:monday,verifiedSource:true,unansweredFollowups:3}).reason,'followup_limit');
 });
 test('untrusted inbound cannot automatically trigger sends',()=>{
  assert.equal(classifyInbound('Please unsubscribe'),'unsubscribe');

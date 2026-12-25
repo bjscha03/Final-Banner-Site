@@ -31,7 +31,7 @@ export function eligibleSend({contact,kind,now=new Date(),sentToday=0,unanswered
   if(sentToday>=dailyLimit(limits,kind))return {ok:false,reason:'daily_cap'};
   if(contact.replied)return {ok:false,reason:'reply_received'};
   if(kind==='followup') {
-    if(unansweredFollowups>=2)return {ok:false,reason:'followup_limit'};
+    if(unansweredFollowups>=3)return {ok:false,reason:'followup_limit'};
     if(lastFollowupAt) {
       const date=new Date(lastFollowupAt);
       if(!Number.isFinite(date.getTime()))return {ok:false,reason:'invalid_followup_date'};
@@ -42,7 +42,7 @@ export function eligibleSend({contact,kind,now=new Date(),sentToday=0,unanswered
         const wd=d.getUTCDay();
         if(wd!==0 && wd!==6 && d<=now)businessDays++;
       }
-      if(businessDays<5)return {ok:false,reason:'followup_too_soon'};
+      if(businessDays<4)return {ok:false,reason:'followup_too_soon'};
     }
   }
   return {ok:true};

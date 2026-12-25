@@ -23,6 +23,6 @@ export function canDispatch({contact,account,kind,now,alreadySent=0,followups=0,
 export function classifyStage(stage) {
   return SAFE_STAGES.has(stage)?stage:'researched';
 }
-export function renderSignature(name='Daniel') {
+export function renderSignature(name='Brandon Schaefer') {
   return '<p>Best,<br><strong>'+name+'</strong><br>Sales Assistant | <a href="https://bannersonthefly.com">Banners On The Fly</a></p><p style="font-size:11px;color:#64748b">Promotional business introduction from Banners On The Fly.<br>'+BUSINESS_ADDRESS+'<br>To stop outreach from us, reply unsubscribe.</p>';
 }

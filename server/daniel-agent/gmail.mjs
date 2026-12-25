@@ -26,7 +26,10 @@ export async function accessToken(env = process.env, sql) {
     }),
   });
   if (!r.ok)
-    throw Error("Gmail authorization needs attention (" + r.status + ")");
+    throw Object.assign(
+      Error("Gmail authorization needs attention (" + r.status + "); reconnect Gmail from the Daniel dashboard"),
+      { status: 401, phase: "mailbox_auth", code: "gmail_authorization" },
+    );
   return (await r.json()).access_token;
 }
 export async function gmailRequest(token, path, options = {}, {fetcher=fetch, sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))} = {}) {
@@ -73,6 +76,8 @@ export function encodeMime({
   messageId,
   references,
   rfcMessageId,
+  listUnsubscribe,
+  listUnsubscribePost,
 }) {
   const clean = (s) =>
     String(s || "")
@@ -87,6 +92,8 @@ export function encodeMime({
     "Content-Transfer-Encoding: base64",
   ];
   if (replyTo) headers.push("Reply-To: " + clean(replyTo));
+  if (listUnsubscribe) headers.push("List-Unsubscribe: <" + clean(listUnsubscribe) + ">");
+  if (listUnsubscribePost) headers.push("List-Unsubscribe-Post: " + clean(listUnsubscribePost));
   if (rfcMessageId) headers.push("Message-ID: " + clean(rfcMessageId));
   if (messageId) headers.push("In-Reply-To: " + clean(messageId));
   if (references) headers.push("References: " + clean(references));

@@ -180,7 +180,7 @@ test('controlled Gmail dispatch cannot reach other recipients and normal preview
  const cfg={...env,CONTEXT:'deploy-preview',DANIEL_GMAIL_TEST_RECIPIENTS:contact.email,DANIEL_GMAIL_TEST_UNTIL:new Date(Date.now()+3600000).toISOString(),DANIEL_SENDER_EMAIL:'info@bannersonthefly.com',OUTBOUND_PHYSICAL_ADDRESS:'PO Box 368'};
  const sends=[],send=async(_,m)=>{sends.push(m);return{id:'real-test-id',threadId:'real-test-thread'};},getMessage=async()=>({payload:{headers:[{name:'Message-ID',value:'<canonical@gmail.test>'}]}});
  await dispatch(sql,cfg,'token',{gmailTest:true,send,getMessage,now,verifyIdentity:async()=>{}});
- assert.equal(sends.length,1);assert.equal(sends[0].to,contact.email);assert.ok(sends[0].html.includes('PO Box 368, Crestwood, KY 40014'));assert.equal(sends[0].replyTo,'info@bannersonthefly.com');assert.equal(sends[0].from,'Daniel | Banners On The Fly <info@bannersonthefly.com>');
+ assert.equal(sends.length,1);assert.equal(sends[0].to,contact.email);assert.ok(sends[0].html.includes('PO Box 368, Crestwood, KY 40014'));assert.equal(sends[0].replyTo,'info@bannersonthefly.com');assert.equal(sends[0].from,'Brandon Schaefer <info@bannersonthefly.com>');
  const [saved]=await sql`SELECT * FROM daniel_sales.messages WHERE id=${a.id}`;assert.equal(saved.ai_metadata.gmail_test,true);assert.equal(saved.status,'sent');assert.equal(saved.rfc_message_id,'<canonical@gmail.test>');
  assert.equal((await sql`SELECT status FROM daniel_sales.messages WHERE id=${b.id}`)[0].status,'queued');
  await dispatch(sql,cfg,'token',{gmailTest:true,send,getMessage,now,verifyIdentity:async()=>{}});assert.equal(sends.length,1);

@@ -197,7 +197,12 @@ export async function runWorker(env=process.env,options={}){
   summary.status='completed';return summary;
  }catch(e){
   summary.status='failed';summary.error='Worker stopped safely; inspect connections and audit log';
-  await audit(sql,'daniel-worker','worker_failed','run',run.id,{error_type:e.status || 'runtime',phase:e.phase || (summary.gmailError?'mailbox_sync':'worker'),attempts:e.attempts || 1});throw e;
+  // Never again a bare worker_failed: keep a bounded, redacted copy of the
+  // actual error in the audit metadata and the run summary (Dec 21-23, 2026
+  // post-mortem: three days of failures carried no usable detail).
+  const detail=String(e?.message || e?.code || 'unknown_error').replace(/sk-[A-Za-z0-9_-]+/g,'[redacted]').replace(/(refresh_token|access_token|client_secret|password|secret)[=:][^\s&]+/gi,'$1=[redacted]').slice(0,300);
+  summary.errorDetail=detail;
+  await audit(sql,'daniel-worker','worker_failed','run',run.id,{error_type:e.status || 'runtime',phase:e.phase || (summary.gmailError?'mailbox_sync':'worker'),attempts:e.attempts || 1,error_message:detail});throw e;
  }finally{
   if(holidayCycle){
    const [result]=await sql`SELECT daniel_sales.holiday_2026_close(${owner}) AS paused`;
