@@ -1,9 +1,9 @@
 import { date, text, uuid, fail } from "./validation.mjs";
 import { audit } from "./store.mjs";
-export function nextBusinessFollowup(value) {
+export function addBusinessDays(value, days) {
   const d = new Date(value);
   let n = 0;
-  while (n < 5) {
+  while (n < days) {
     d.setUTCDate(d.getUTCDate() + 1);
     const day = new Intl.DateTimeFormat("en-US", {
       weekday: "short",
@@ -11,7 +11,20 @@ export function nextBusinessFollowup(value) {
     }).format(d);
     if (day !== "Sat" && day !== "Sun") n++;
   }
-  return d.toISOString();
+  return d;
+}
+export function nextBusinessFollowup(value) {
+  return addBusinessDays(value, 5).toISOString();
+}
+// Follow-up cadence (Brandon, Dec 24, 2026): touch 2 at +4 business days,
+// touch 3 at +9, final breakup touch at +16 — cumulative from the first
+// outbound touch. Four total touches per contact per campaign, then stop.
+export const FOLLOWUP_OFFSETS_BUSINESS_DAYS = Object.freeze([4, 9, 16]);
+export function followupDueAt(firstTouchAt, followupsSent, now = new Date()) {
+  const idx = Math.min(Math.max(Number(followupsSent || 0), 0), FOLLOWUP_OFFSETS_BUSINESS_DAYS.length - 1);
+  let due = addBusinessDays(new Date(firstTouchAt), FOLLOWUP_OFFSETS_BUSINESS_DAYS[idx]);
+  if (!(due > now)) due = addBusinessDays(now, 1);
+  return due.toISOString();
 }
 export async function scheduleMeeting(sql, input, actor) {
   const start = date(input.starts_at),
