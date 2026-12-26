@@ -8,10 +8,11 @@ const site = 'https://bannersonthefly.com';
 const deploy = 'https://6b16dd8062df74b37cac99f1--bannersonthefly.netlify.app';
 const asset = '/assets/BlogPostPage-BZ8hk6Pp.js';
 
-function worker(fetch) {
+function worker(fetch, clientPath) {
   let onFetch;
   const self = {
     location: new URL(site),
+    clients: { get: async () => clientPath ? { url: site + clientPath } : undefined },
     addEventListener(type, listener) { if (type === 'fetch') onFetch = listener; },
   };
   runInNewContext(source, { self, URL, fetch });
@@ -21,7 +22,7 @@ function worker(fetch) {
       signal: new AbortController().signal, ...changes,
     };
     let result;
-    onFetch({ request, respondWith(promise) { result = promise; } });
+    onFetch({ request, clientId: 'reader', respondWith(promise) { result = promise; } });
     return { result, request };
   };
 }
@@ -86,4 +87,48 @@ test('only complete build scripts and styles on first-party asset origins are in
   assert.equal(fetch.mock.callCount(), 0);
   await dispatch(deploy + '/assets/index-AbCd12_3.css', { destination: 'style' }).result;
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+const article = '/blog/banner-grommet-spacing-guide';
+const anonymous = { mode: 'cors', credentials: 'same-origin' };
+
+test('only anonymous article modules on an article document are checked before delivery', async () => {
+  for (const [path, url, options, checked] of [
+    [article + '/?via=blog', deploy + asset, {}, true],
+    [undefined, deploy + asset, {}, false],
+    ['/checkout', deploy + '/assets/index-BKD8Dact.js', {}, false],
+    [article, deploy + '/assets/Design-AbCd12_3.js', {}, false],
+    [article, site + asset, {}, false],
+    [article, deploy + asset, { mode: 'no-cors' }, false],
+    [article, deploy + asset, { credentials: 'include' }, false],
+    [article, deploy + asset, { headers: new Headers({ Authorization: 'fixture' }) }, false],
+  ]) {
+    const response = new Response('export default 1');
+    const clone = test.mock.method(response, 'clone');
+    const fetch = test.mock.fn(async () => response);
+    const { result } = worker(fetch, path)(url, { ...anonymous, ...options });
+    assert.equal(await result, response);
+    assert.equal(clone.mock.callCount(), Number(checked));
+    assert.equal(await response.text(), 'export default 1');
+    assert.equal(fetch.mock.callCount(), 1);
+  }
+});
+
+test('large scripts continue streaming once the decoded byte limit is reached', { timeout: 5000 }, async () => {
+  for (const [file, limit] of [['index-DDZTlfaa.js', 64 * 1024], ['posts-Bz8RQUGN.js', 2 * 1024 * 1024]]) {
+    let stream;
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        stream = controller;
+        controller.enqueue(new Uint8Array(limit));
+      },
+    }));
+    const fetch = test.mock.fn(async () => response);
+    const { result } = worker(fetch, article)(deploy + '/assets/' + file, anonymous);
+    assert.equal(await result, response);
+    stream.enqueue(new Uint8Array([42]));
+    stream.close();
+    assert.equal((await response.arrayBuffer()).byteLength, limit + 1);
+    assert.equal(fetch.mock.callCount(), 1);
+  }
 });
