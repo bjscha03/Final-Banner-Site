@@ -13,6 +13,7 @@ import test from 'node:test';
 import { chromium, webkit } from '@playwright/test';
 
 const site = 'shop.test';
+const articlePath = '/blog/banner-grommet-spacing-guide';
 const hosts = {
   A: 'aaaaaaaaaaaaaaaaaaaaaaaa--bannersonthefly.netlify.app',
   B: 'bbbbbbbbbbbbbbbbbbbbbbbb--bannersonthefly.netlify.app',
@@ -58,10 +59,17 @@ async function serveReleases() {
     const failure = failures.get(requestKey);
     if (failure && failure.remaining > 0) {
       failure.remaining--;
+      if (failure.status === 'truncated') {
+        // Fetch resolves with a 200 before the script stream fails.
+        res.writeHead(200, { 'content-type': 'application/javascript', 'content-length': '4096' });
+        res.write('export const release = ');
+        setTimeout(() => res.destroy(), 100);
+        return;
+      }
       return reply(failure.status, 'text/plain', 'Fixture failure');
     }
     if (host === site && resource === '/bof-asset-retry.js') return reply(200, 'application/javascript', worker);
-    if (host === site && resource === '/') {
+    if (host === site && (resource === '/' || resource === articlePath)) {
       return reply(200, 'text/html', `<input id="draft"><main></main>
         <script type="module" src="https://${hosts[release]}${assets(release, 'entry')}"></script>`);
     }
@@ -77,6 +85,9 @@ async function serveReleases() {
       };`);
     }
     if (resource === assets(release, 'article')) return js(`export { release } from './${filename(release, 'posts')}';`);
+    if (resource === assets(release, 'BlogPostPage')) return js(`import './${filename(release, 'index')}';
+      export { release } from './${filename(release, 'posts')}';`);
+    if (resource === assets(release, 'index')) return js('export const ready = true;');
     if (resource === assets(release, 'posts')) return js(`export const release = '${release}';`);
     return reply(404, 'text/plain', 'Missing module');
   });
@@ -127,12 +138,12 @@ test('native module delivery across two releases', { timeout: 120_000 }, async t
     });
   t.after(() => browser.close());
 
-  async function open(t, controlled) {
+  async function open(t, controlled, pathname = '/') {
     fixture.reset();
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     t.after(() => context.close());
     const page = await context.newPage();
-    await page.goto('https://' + site);
+    await page.goto('https://' + site + pathname);
     await page.waitForFunction(() => typeof window.openRoute === 'function');
     if (controlled) {
       await page.evaluate(async () => {
@@ -176,6 +187,26 @@ test('native module delivery across two releases', { timeout: 120_000 }, async t
       assert.equal(fixture.count(hosts.A, assets('A', 'posts')), requests);
     });
   }
+
+  for (const name of ['BlogPostPage', 'posts', 'index']) {
+    await t.test(`a broken 200 body for ${name} recovers on the article's original deploy`, async t => {
+      const page = await open(t, true, articlePath);
+      fixture.publishB();
+      fixture.fail(hosts.A, assets('A', name), 'truncated', 1);
+      assert.equal(await statusOf(page, 'BlogPostPage'), 'A');
+      assert.equal(fixture.count(hosts.A, assets('A', name)), 2);
+      assert.equal(fixture.count(hosts.B, assets('B', name)), 0);
+      assert.equal(fixture.count(site, articlePath), 1);
+    });
+  }
+
+  await t.test('a repeatedly interrupted article body rejects after one retry', async t => {
+    const page = await open(t, true, articlePath);
+    fixture.fail(hosts.A, assets('A', 'posts'), 'truncated');
+    assert.equal(await statusOf(page, 'BlogPostPage'), 'rejected');
+    assert.equal(fixture.count(hosts.A, assets('A', 'posts')), 2);
+    assert.equal(fixture.count(site, articlePath), 1);
+  });
 
   await t.test('does not repeat external scripts, APIs, writes or document navigations', async t => {
     const page = await open(t, true);
