@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackCheckoutDiagnostic } from './checkoutDiagnostics';
 import { gtag } from './analytics';
 import { sendClarity } from './trackingRuntime';
-import { reportSiteIssue } from './siteIssueReporter';
+import { recordIssueAction, reportSiteIssue } from './siteIssueReporter';
 
 vi.mock('./analytics', () => ({ gtag: vi.fn() }));
 vi.mock('./trackingRuntime', () => ({ sendClarity: vi.fn() }));
@@ -10,6 +10,32 @@ vi.mock('./siteIssueReporter', () => ({ reportSiteIssue: vi.fn(), recordIssueAct
 beforeEach(() => vi.resetAllMocks());
 
 describe('checkout diagnostics', () => {
+  it('tracks a Stripe 402 for an incorrect card number without filing a site issue', () => {
+    const context = { provider: 'stripe', method: 'card', code: 'incorrect_number' } as const;
+    trackCheckoutDiagnostic('provider_error', context, {
+      stage: 'payment_submission', status: 402, requestId: 'test-request',
+    });
+
+    expect(reportSiteIssue).not.toHaveBeenCalled();
+    expect(recordIssueAction).toHaveBeenCalledWith('checkout_provider_error');
+    expect(gtag).toHaveBeenCalledWith('event', 'checkout_provider_error', context);
+    expect(sendClarity).toHaveBeenCalledWith('event', 'checkout_provider_error');
+    expect(sendClarity).toHaveBeenCalledWith('set', 'checkout_error_code', 'incorrect_number');
+  });
+
+  it.each([
+    ['stripe', 'card', 'processing_error', 402, 'payment_submission'],
+    ['stripe', 'card', 'incorrect_number', 500, 'payment_submission'],
+    ['stripe', 'card', 'incorrect_number', 402, 'finalize'],
+    ['stripe', 'apple_pay', 'incorrect_number', 402, 'payment_submission'],
+    ['paypal', 'card', 'incorrect_number', 402, 'payment_submission'],
+  ] as const)('still reports %s %s %s with HTTP %i at %s', (provider, method, code, status, stage) => {
+    const context = { provider, method, code };
+    const evidence = { stage, status, requestId: 'test-request' };
+    trackCheckoutDiagnostic('provider_error', context, evidence);
+    expect(reportSiteIssue).toHaveBeenCalledWith('checkout_error', { ...context, ...evidence });
+  });
+
   it('keeps initial failures distinct from failed retries without suppressing either report', () => {
     trackCheckoutDiagnostic('payment_fields_load_failed', {provider:'stripe',method:'card',stage:'sdk_load_error',code:'stripe_script_load_failed'},
       {attempt:0,recoveryAttempted:false,recovery:'initial_failure',errorMessage:'private raw message'});
@@ -24,10 +50,11 @@ describe('checkout diagnostics', () => {
     expect(JSON.stringify(vi.mocked(reportSiteIssue).mock.calls)).not.toContain('private raw message');
   });
   it('sends field names and safe error codes without customer details', () => {
-    trackCheckoutDiagnostic('validation_blocked', {
+    const context = {
       provider: 'stripe', method: 'card', field: 'email',
       code: 'customer@example.com', email: 'customer@example.com', message: 'Jane at 123 Main',
-    } as any);
+    } as const;
+    trackCheckoutDiagnostic('validation_blocked', context);
     expect(gtag).toHaveBeenCalledWith('event', 'checkout_validation_blocked', {
       provider: 'stripe', method: 'card', field: 'email',
     });
