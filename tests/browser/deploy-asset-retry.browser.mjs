@@ -168,6 +168,23 @@ test('native module delivery across two releases', { timeout: 120_000 }, async t
     });
   }
 
+  // Chromium passes the page's extra header to the worker. The deploy serves
+  // anonymous GETs with Allow-Origin but doesn't allow custom request headers.
+  if (process.env.ASSET_TEST_BROWSER !== 'webkit') {
+    await t.test('a rejected CORS preflight recovers the article and dependency on the original deploy', async t => {
+      const page = await open(t, true);
+      fixture.publishB();
+      await page.setExtraHTTPHeaders({ 'Cache-Control': 'no-cache' });
+      assert.equal(await statusOf(page, 'article'), 'A');
+      for (const name of ['article', 'posts']) {
+        assert.equal(fixture.count(hosts.A, assets('A', name), 'OPTIONS'), 1);
+        assert.equal(fixture.count(hosts.A, assets('A', name)), 1);
+        assert.equal(fixture.count(hosts.B, assets('B', name)), 0);
+      }
+      assert.equal(fixture.count(site, '/'), 1);
+    });
+  }
+
   for (const [status, requests] of [[503, 2], [404, 1]]) {
     await t.test(`persistent ${status} rejects after ${requests} request(s)`, async t => {
       const page = await open(t, true);

@@ -16,6 +16,14 @@ async function loadAsset(request) {
     void response.body?.cancel().catch(() => {});
   } catch (error) {
     if (request.signal.aborted || error?.name === 'AbortError') throw error;
+    // Replaying extra request headers can trigger the same rejected preflight
+    // twice. Only public, cross-origin deploy files can use an anonymous retry.
+    // Keep the Request's URL, CORS mode, integrity, credentials and signal.
+    const origin = new URL(request.url).origin;
+    if (error?.name === 'TypeError' && origin !== self.location.origin && deployOrigin.test(origin) &&
+        request.mode === 'cors' && request.credentials !== 'include' && !request.headers.has('Authorization')) {
+      return fetch(request, { cache: 'reload', headers: {} });
+    }
   }
 
   // Keep the exact URL (including its deploy), credentials, integrity and

@@ -8,6 +8,7 @@ import { describeScriptSource, installScriptDiagnostics, scriptDiagnosticContext
 const QUEUE_KEY = 'bof_issue_queue_v1';
 const SESSION_KEY = 'bof_issue_session_v1';
 const ENDPOINT = '/.netlify/functions/report-site-issue';
+const RESOURCE_FAILURE_MESSAGE = 'A required site asset failed to load.';
 let queue: SiteIssueInput[] | null = null;
 let sessionId = '';
 let flushing = false;
@@ -119,11 +120,15 @@ export function reportSiteIssue(kind: SiteIssueKind, details: Record<string, unk
           previous.sources.add(asset);
           previous.crashed ||= kind === 'page_crash';
           const source = pending.details.source || sources[0];
+          // Link errors can arrive after the import was already caught.
+          // They add filenames but cannot undo a retry or explain its cause.
+          const keepMessage = (wasCrash && kind !== 'page_crash') || safeDetails.errorMessage === RESOURCE_FAILURE_MESSAGE;
           pending.details = {
             ...pending.details, ...safeDetails,
             ...(source ? { source } : {}),
             assetSources: sources.join('\n'), assetCount: sources.length,
-            ...(wasCrash && kind !== 'page_crash' && pending.details.errorMessage ? { errorMessage: pending.details.errorMessage } : {}),
+            recoveryAttempted: pending.details.recoveryAttempted === true || safeDetails.recoveryAttempted === true,
+            ...(keepMessage && pending.details.errorMessage ? { errorMessage: pending.details.errorMessage } : {}),
           };
           persist();
           scheduleAssetFlush();
@@ -235,7 +240,7 @@ export function installSiteIssueMonitoring() {
       const url = new URL(raw);
       const base = new URL(import.meta.env.BASE_URL || '/', window.location.origin);
       if (![window.location.origin, base.origin].includes(url.origin) || !/^\/assets\/[A-Za-z0-9_.-]+\.(js|css|mjs)$/.test(url.pathname)) return;
-      reportSiteIssue('page_error', { phase: 'asset_load', source: url.pathname, assetHost: url.hostname, errorMessage: 'A required site asset failed to load.' });
+      reportSiteIssue('page_error', { phase: 'asset_load', source: url.pathname, assetHost: url.hostname, errorMessage: RESOURCE_FAILURE_MESSAGE });
     } catch { /* Ignore non-site resources. */ }
   }, true);
   window.addEventListener('vite:preloadError', event => {
