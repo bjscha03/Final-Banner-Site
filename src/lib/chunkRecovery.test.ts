@@ -5,6 +5,7 @@ import {
   canAttemptChunkRecovery,
   installChunkRecovery,
   isChunkLoadFailure,
+  refreshFailedChunkAssets,
   reloadLatestVersion,
 } from './chunkRecovery';
 
@@ -212,6 +213,24 @@ it('refreshes failed application module bytes before navigating, including manua
     expect(body).toHaveBeenCalledOnce();
     expect(reload).toHaveBeenCalledOnce();
   }
+});
+
+it.each([
+  ['JavaScript and CSS', 200, 'application/javascript; charset=utf-8', 'export {}', true],
+  ['HTML fallback', 200, 'text/html', '<!doctype html>', false],
+  ['failed dependency', 503, 'text/javascript', 'Unavailable', false],
+  ['empty module', 200, 'text/javascript', '', false],
+] as const)('reports successful restoration only for complete build assets (%s)', async (_case, status, type, body, restored) => {
+  const { target, listeners } = createRecoveryTarget();
+  Object.assign(target, { fetch: async (url: string) => url.endsWith('.css')
+    ? new Response('body {}', { headers: { 'Content-Type': 'text/css' } })
+    : new Response(body, { status, headers: { 'Content-Type': type } }) });
+  installChunkRecovery(target as unknown as Window);
+  for (const extension of ['js', 'css']) {
+    listeners.get('error')!({ target: { tagName: 'LINK', rel: extension === 'js' ? 'modulepreload' : 'stylesheet',
+      href: `https://bannersonthefly.com/assets/Index-example.${extension}` } } as unknown as Event);
+  }
+  expect(await refreshFailedChunkAssets(target as unknown as Window)).toBe(restored);
 });
 
 it('does not fetch unrelated images, external scripts, or API URLs during recovery', () => {

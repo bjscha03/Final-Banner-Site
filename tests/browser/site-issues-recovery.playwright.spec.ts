@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { createHash, randomUUID } from 'node:crypto';
 import { truncate, unlink, writeFile } from 'node:fs/promises';
@@ -49,6 +49,70 @@ test('a persistent module failure stops after one recovery and offers a working 
   await page.getByRole('button', { name: 'Reload page', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Terms and Conditions', exact: true })).toBeVisible();
 });
+
+async function homepageFailure(page: Page, baseURL: string, asset: string, mode: 'transient' | 'persistent') {
+  const id = randomUUID();
+  await page.context().addCookies([{ name: 'bof_issue_qa_case', value: id, url: baseURL }]);
+  const setMode = (value: string) => page.request.get(`/__issue_qa/failure/${id}?mode=${value}&asset=${asset}`);
+  await setMode(mode);
+  const documents: string[] = [];
+  page.on('request', request => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents.push(request.url());
+  });
+  return {
+    documents,
+    status: async () => (await page.request.get(`/__issue_qa/status/${id}`)).json(),
+    restore: () => setMode('off'),
+  };
+}
+
+for (const asset of ['Index', 'productLandingData']) {
+  test(`homepage waits for worker control and recovers a transient ${asset} module failure`, async ({ page, baseURL }) => {
+    const failure = await homepageFailure(page, baseURL!, asset, 'transient');
+    // The local build has no deploy URL. Hold the head script's readiness
+    // signal until the real worker claims this fresh browser context.
+    await page.addInitScript(() => {
+      window.__botfAssetRetryReady = new Promise(resolve => {
+        navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true });
+      });
+    });
+    await page.goto('/?source=home-recovery', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Loading...', { exact: true })).toBeVisible();
+    expect(await failure.status()).toMatchObject({ hits: 0, failed: 0 });
+    await page.evaluate(async () => { await navigator.serviceWorker.register('/bof-asset-retry.js'); });
+    await expect(page.locator('[data-homepage-hero] h1')).toBeVisible();
+    expect(await failure.status()).toMatchObject({ hits: 2, failed: 1 });
+    expect(failure.documents).toHaveLength(1);
+  });
+
+  test(`homepage recovers a transient ${asset} module failure without a worker`, async ({ page, baseURL }) => {
+    const failure = await homepageFailure(page, baseURL!, asset, 'transient');
+    await page.goto('/?source=home-recovery', { waitUntil: 'commit' });
+    await expect(page.locator('[data-homepage-hero] h1')).toBeVisible();
+    const status = await failure.status();
+    expect(status.failed).toBe(1);
+    expect(status.hits).toBeGreaterThan(1);
+    // A browser that retains the rejected import needs one fresh document.
+    expect(failure.documents.length).toBeLessThanOrEqual(2);
+    if (failure.documents.length === 2) expect(failure.documents[1]).toContain('_botf_refresh=');
+    expect(new URL(page.url()).searchParams.get('source')).toBe('home-recovery');
+  });
+
+  test(`persistent homepage ${asset} module failure stays local until explicit retry`, async ({ page, baseURL }) => {
+    const failure = await homepageFailure(page, baseURL!, asset, 'persistent');
+    await page.goto('/?source=home-recovery', { waitUntil: 'commit' });
+    await expect(page.getByRole('heading', { name: 'We couldn’t load the homepage' })).toBeVisible();
+    await expect(page.locator('[data-site-header]')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Back to home', exact: true })).toHaveCount(0);
+    expect(failure.documents).toHaveLength(1);
+    expect(await page.evaluate(() => sessionStorage.getItem('botf_chunk_recovery_at'))).toBeNull();
+    await failure.restore();
+    await page.getByRole('button', { name: 'Reload page and try again' }).click();
+    await expect(page.locator('[data-homepage-hero] h1')).toBeVisible();
+    expect(failure.documents).toHaveLength(2);
+    expect(new URL(page.url()).searchParams.get('source')).toBe('home-recovery');
+  });
+}
 
 test('an oversized PNG offers a fresh picker and never retries a previous banner', async ({ page }, testInfo) => {
   const uploads: string[] = [];
