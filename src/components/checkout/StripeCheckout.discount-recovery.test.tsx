@@ -10,9 +10,16 @@ import { FIRST_ORDER_DISCOUNT } from '@/lib/firstOrderPromotion';
 import { trackCheckoutDiagnostic } from '@/lib/checkoutDiagnostics';
 import { clearWelcomeOfferFailure } from './checkoutDiscountPreflight';
 
+type WalletFixture = {
+  elements: { submit: ReturnType<typeof vi.fn> };
+  onConfirm: (event: ReturnType<typeof walletEvent>, elements: WalletFixture['elements']) => Promise<void>;
+  onCancel: () => void;
+};
+
 const mocks = vi.hoisted(() => ({
   stripe: { createConfirmationToken: vi.fn() },
   elements: { submit: vi.fn() },
+  wallets: {} as Record<'applePay' | 'googlePay', WalletFixture>,
   onConfirm: null as null | ((event: any, elements: any) => Promise<void>),
   error: vi.fn(), success: vi.fn(),
 }));
@@ -26,7 +33,10 @@ vi.mock('@stripe/react-stripe-js', () => ({
 }));
 vi.mock('@stripe/stripe-js/pure', () => ({ loadStripe: () => Promise.resolve(mocks.stripe) }));
 vi.mock('./IsolatedExpressWallet', () => ({ default: (props: any) => {
-  mocks.onConfirm = props.onConfirm;
+  const wallet = props.options.paymentMethods.applePay === 'always' ? 'applePay' : 'googlePay';
+  const elements = React.useMemo(() => ({ submit: vi.fn().mockResolvedValue({}) }), []);
+  mocks.wallets[wallet] = { elements, onConfirm: props.onConfirm, onCancel: props.onCancel };
+  if (wallet === 'applePay') mocks.onConfirm = props.onConfirm;
   return <div>Native wallet</div>;
 } }));
 vi.mock('./useDeliveryAddressCheck', () => ({ useDeliveryAddressCheck: () => ({ check: async () => true, checking: false, reviewPanel: null }) }));
@@ -154,6 +164,94 @@ const walletEvent = (paymentFailed = vi.fn(), email = 'new-wallet@example.com') 
   billingDetails: { email, name: 'Test Buyer', phone: '5025550100',
     address: { line1: '123 Test St', city: 'Louisville', state: 'KY', postal_code: '40299', country: 'US' } },
   shippingAddress: { name: 'Test Buyer', address: { line1: '123 Test St', city: 'Louisville', state: 'KY', postal_code: '40299', country: 'US' } },
+});
+
+it.each(['create_confirmation_token', 'elements_submit'])('replaces only the stalled Apple Pay group after a %s timeout', async operation => {
+  const preflights: string[] = [];
+  const payments: Array<{ checkoutKey: string; confirmationTokenId: string; expectedTotalCents: number; discountCode: { code: string } }> = [];
+  const request = vi.fn(async (url: string, options: RequestInit) => {
+    const body = JSON.parse(String(options.body));
+    if (url.endsWith('validate-discount-code')) {
+      preflights.push(body.checkoutKey);
+      return response(200, { valid: true });
+    }
+    if (url.endsWith('stripe-create-payment-intent')) {
+      payments.push(body);
+      return response(200, { ok: true, paid: true, finalized: true, orderId: 'order_test', confirmationToken: 'test' });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', request);
+  await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={6063}
+    onError={mocks.error} onSuccess={mocks.success} />));
+  const { applePay: old, googlePay } = mocks.wallets;
+  const card = host.querySelector('.checkout-pay-button');
+  const event = walletEvent();
+  let resolveLate!: (result: object) => void;
+  const pending = new Promise(resolve => { resolveLate = resolve; });
+  const stalled = operation === 'elements_submit' ? old.elements.submit : mocks.stripe.createConfirmationToken;
+  stalled.mockReturnValueOnce(pending);
+  let first!: Promise<void>;
+  await act(async () => { first = old.onConfirm(event, old.elements); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
+  expect(stalled).toHaveBeenCalledOnce();
+  expect(mocks.wallets.applePay.elements).toBe(old.elements);
+  expect(mocks.error).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); await first; });
+  const fresh = mocks.wallets.applePay;
+  expect(fresh.elements).not.toBe(old.elements);
+  expect(mocks.wallets.googlePay.elements).toBe(googlePay.elements);
+  expect(host.querySelector('.checkout-pay-button')).toBe(card);
+  expect(host.querySelector('#stripe-checkout-error')?.textContent).toContain('No payment was sent');
+  expect(event.paymentFailed).not.toHaveBeenCalled();
+  expect(trackCheckoutDiagnostic).toHaveBeenCalledWith('provider_error',
+    { provider: 'stripe', method: 'apple_pay', code: 'PAYMENT_STAGE_TIMEOUT' },
+    expect.objectContaining({ operation, timeoutMs: 15_000, recoveryAttempted: true }));
+  expect(vi.mocked(trackCheckoutDiagnostic).mock.calls.filter(([name]) => name === 'provider_error')).toHaveLength(1);
+  expect(request).toHaveBeenCalledOnce();
+
+  await act(async () => {
+    old.onCancel();
+    await old.onConfirm(walletEvent(), old.elements);
+    resolveLate({ confirmationToken: { id: 'ctoken_late' } });
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(host.querySelector('#stripe-checkout-error')).not.toBeNull();
+  expect(old.elements.submit).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledOnce();
+  expect(fresh.elements.submit).not.toHaveBeenCalled();
+  expect(mocks.success).not.toHaveBeenCalled();
+
+  await act(async () => fresh.onConfirm(walletEvent(), fresh.elements));
+  expect(fresh.elements.submit).toHaveBeenCalledOnce();
+  expect(preflights).toEqual([expect.any(String), preflights[0]]);
+  expect(payments).toEqual([expect.objectContaining({
+    checkoutKey: preflights[0], confirmationTokenId: 'ctoken_test', expectedTotalCents: 6063,
+    discountCode: { code: FIRST_ORDER_DISCOUNT.code },
+  })]);
+  expect(mocks.success).toHaveBeenCalledOnce();
+});
+
+it.each(['create_confirmation_token', 'elements_submit'])('ignores a late %s after leaving wallet checkout', async operation => {
+  useCartStore.setState({ discountCode: null });
+  vi.stubGlobal('fetch', vi.fn());
+  await act(async () => root.render(<StripeCheckout publishableKey="pk_test_mock" total={7579}
+    onError={mocks.error} onSuccess={mocks.success} />));
+  const { googlePay } = mocks.wallets;
+  const event = { ...walletEvent(), expressPaymentType: 'google_pay' };
+  let finish!: (result: object) => void;
+  const stalled = operation === 'elements_submit' ? googlePay.elements.submit : mocks.stripe.createConfirmationToken;
+  stalled.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  let attempt!: Promise<void>;
+  await act(async () => { attempt = googlePay.onConfirm(event, googlePay.elements); });
+  expect(stalled).toHaveBeenCalledOnce();
+  await act(async () => root.render(null));
+  await act(async () => { finish({ confirmationToken: { id: 'ctoken_unmounted' } }); await attempt; });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(mocks.stripe.createConfirmationToken).toHaveBeenCalledTimes(operation === 'elements_submit' ? 0 : 1);
+  expect(event.paymentFailed).not.toHaveBeenCalled();
+  expect(mocks.success).not.toHaveBeenCalled();
+  expect(mocks.error).not.toHaveBeenCalled();
 });
 
 it.each(['RESERVED50', 'RECOVERY25'])('preserves %s and its checkout key when retrying a declined payment', async code => {

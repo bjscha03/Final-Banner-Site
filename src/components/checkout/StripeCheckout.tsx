@@ -128,16 +128,25 @@ const readJson = async (response: Response): Promise<any> => {
 
 const sleep = (milliseconds: number) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 
-const withStripeStageTimeout = async <T,>(operation: Promise<T>): Promise<T> => {
+type StripeOperation = 'elements_submit' | 'create_confirmation_token';
+
+// Only our own pre-request timer may retire a wallet. A server response with
+// a similar error code must still go through normal payment reconciliation.
+class StripeStageTimeout extends Error {
+  readonly code = 'PAYMENT_STAGE_TIMEOUT';
+
+  constructor(readonly operation: StripeOperation) {
+    super('The secure payment form did not respond in time. No payment was sent; close it and try again.');
+  }
+}
+
+const withStripeStageTimeout = async <T,>(operation: Promise<T>, step: StripeOperation = 'elements_submit'): Promise<T> => {
   let timeout: number | undefined;
   try {
     return await Promise.race([
       operation,
       new Promise<T>((_, reject) => {
-        timeout = window.setTimeout(() => reject(Object.assign(
-          new Error('The secure payment form did not respond in time. No payment was sent; close it and try again.'),
-          { code: 'PAYMENT_STAGE_TIMEOUT' },
-        )), STRIPE_STAGE_TIMEOUT_MS);
+        timeout = window.setTimeout(() => reject(new StripeStageTimeout(step)), STRIPE_STAGE_TIMEOUT_MS);
       }),
     ]);
   } finally {
@@ -329,6 +338,8 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
   const availableWalletCount = Object.values(walletAvailability).filter(Boolean).length;
   const walletsAvailable = availableWalletCount > 0;
   const [walletPhoneRequired, setWalletPhoneRequired] = useState(false);
+  const [walletVersions, setWalletVersions] = useState({ applePay: 0, googlePay: 0 });
+  const walletVersionsRef = useRef(walletVersions);
   const [cardReady, setCardReady] = useState(false);
   const [cardNeedsReload, setCardNeedsReload] = useState(false);
   const [isPreparingCard, setIsPreparingCard] = useState(false);
@@ -923,7 +934,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
         },
         return_url: returnUrl,
       },
-    }));
+    }), 'create_confirmation_token');
     if (tokenResult.error || !tokenResult.confirmationToken) {
       throw tokenResult.error || new Error('Could not securely prepare this payment.');
     }
@@ -932,6 +943,9 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
     // confirmation token. This closes the first-snapshot race without delaying
     // the wallet handshake indefinitely.
     const capturedSnapshot = await awaitBoundedAbandonedCartSnapshot(paymentSnapshot);
+    // A dismissed wallet form cannot start a payment from a late token.
+    // Once the POST starts, reconciliation must still run even after unmount.
+    if (method !== 'card' && !mountedRef.current) return;
     const recoveryAttribution = getAbandonedCartRecoveryAttribution();
     const storedCartId = getAbandonedCartId();
     const abandonedCartSessionId = getAbandonedCartSessionId();
@@ -1171,6 +1185,9 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
           await pollPaymentStatus();
           return;
         }
+        // Let the originating wallet replace its own Elements group and
+        // report the timeout once, with the exact operation that stalled.
+        if (paymentElements && error instanceof StripeStageTimeout) throw error;
         const rejectedDiscount = error?.code === 'DISCOUNT_CODE_INVALID' && !hasProviderBinding;
         const message = rejectedDiscount
           ? recoverRejectedDiscount(submittedCustomer)
@@ -1299,6 +1316,27 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
     return () => window.clearTimeout(timer);
   }, [checkoutError, cardNeedsReload, recoveryDisabled, busy, autoRecoverFields]);
   const expressCheckoutVisible = walletsAvailable && !verificationMessage;
+  const isCurrentWallet = (wallet: keyof typeof walletVersions) =>
+    mountedRef.current && walletVersionsRef.current[wallet] === walletVersions[wallet];
+  const recoverWalletTimeout = (wallet: keyof typeof walletVersions, method: string, error: StripeStageTimeout) => {
+    if (!isCurrentWallet(wallet)) return;
+    // Promise.race cannot cancel Stripe's pending work. Retire this
+    // instance synchronously, before releasing the submission lock.
+    const next = { ...walletVersionsRef.current, [wallet]: walletVersions[wallet] + 1 };
+    walletVersionsRef.current = next;
+    reportWallet(wallet, false);
+    setWalletVersions(next);
+    const name = wallet === 'applePay' ? 'Apple Pay' : 'Google Pay';
+    const message = `${name} timed out. No payment was sent. Try ${name} again or choose another payment method.`;
+    trackCheckoutDiagnostic('provider_error', {
+      provider: 'stripe', method, code: 'PAYMENT_STAGE_TIMEOUT',
+    }, {
+      stage: 'payment_submission', operation: error.operation, timeoutMs: STRIPE_STAGE_TIMEOUT_MS,
+      recoveryAttempted: true, recovery: 'wallet_remount',
+    });
+    setCheckoutError(message);
+    onError(Object.assign(new Error(message), { userMessage: message, code: error.code }));
+  };
   const walletPhoneIsInvalid = walletPhoneRequired && !isValidCheckoutPhone(customer.phone);
   const focusWalletPhone = () => {
     window.requestAnimationFrame(() => walletPhoneRef.current?.focus());
@@ -1358,6 +1396,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
             {(['applePay', 'googlePay'] as const).map((wallet) => (
             <div key={wallet} className={walletAvailability[wallet] ? 'checkout-native-wallet' : 'checkout-native-wallet absolute invisible pointer-events-none'}>
               <IsolatedExpressWallet
+                key={walletVersions[wallet]}
                 stripe={stripe}
                 amount={total}
                 options={{
@@ -1383,17 +1422,21 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
                   shippingRates: getStripeExpressShippingRates(),
                 }}
                 onReady={(event: any) => {
+                  if (!isCurrentWallet(wallet)) return;
                   reportWallet(wallet, countSupportedWallets(event) > 0);
                   if (countSupportedWallets(event)) trackCheckoutDiagnostic('payment_fields_ready', { provider: 'stripe', method: 'wallet' });
                 }}
                 onAvailablePaymentMethodsChange={(event: any) => {
+                  if (!isCurrentWallet(wallet)) return;
                   reportWallet(wallet, countSupportedWallets(event) > 0);
                 }}
                 onLoadError={() => {
+                  if (!isCurrentWallet(wallet)) return;
                   trackCheckoutDiagnostic('payment_fields_load_failed', { provider: 'stripe', method: 'wallet' });
                   reportWallet(wallet, false);
                 }}
                 onClick={(event: any) => {
+                  if (!isCurrentWallet(wallet)) { event.reject?.(); return; }
                   trackCheckoutDiagnostic('pay_clicked', { provider: 'stripe', method: event.expressPaymentType || 'wallet' });
                   if (disabled || busy || cardSubmissionRef.current || walletSubmissionRef.current || paymentFlightRef.current) {
                     const message = busy
@@ -1414,6 +1457,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
                   shippingRates: getStripeExpressShippingRates(),
                 })}
                 onCancel={() => {
+                  if (!isCurrentWallet(wallet)) return;
                   activeWalletRef.current?.handOff();
                   trackCheckoutDiagnostic('wallet_cancelled', { provider: 'stripe', method: 'wallet' });
                   if (!busy) {
@@ -1425,7 +1469,7 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
                   }
                 }}
                 onConfirm={async (event: any, walletElements) => {
-                  if (handledWalletEventsRef.current.has(event)) return;
+                  if (!isCurrentWallet(wallet) || handledWalletEventsRef.current.has(event)) return;
                   handledWalletEventsRef.current.add(event);
                   const failWallet = createWalletFailureHandler(event);
                   if (!walletElements || disabled || busy || cardSubmissionRef.current || walletSubmissionRef.current || paymentFlightRef.current) {
@@ -1452,9 +1496,14 @@ const StripeCheckoutForm: React.FC<Omit<StripeCheckoutProps, 'publishableKey'> &
                     // a second paymentFailed call on an already consumed event.
                     failWallet.handOff();
                     const result = await withStripeStageTimeout(walletElements.submit());
+                    if (!isCurrentWallet(wallet)) return;
                     if (result.error) { setCheckoutError(humanizeStripeError(result.error)); return; }
                     await startPayment(event.expressPaymentType || 'wallet', submitted, walletElements);
                   } catch (error) {
+                    if (error instanceof StripeStageTimeout) {
+                      recoverWalletTimeout(wallet, event.expressPaymentType || 'wallet', error);
+                      return;
+                    }
                     failWallet({ reason: 'fail', message: humanizeStripeError(error) });
                     if (mountedRef.current) setCheckoutError(humanizeStripeError(error));
                   } finally {
