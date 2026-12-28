@@ -85,6 +85,39 @@ try{
    }
    const job=await api('test/gmail/run',{discover:['discover','resume'].includes(cfg.stage),...(cfg.testNow?{testNow:cfg.testNow}:{})});
    assert.ok(job.status==='queued'&&job.runId);
+   if(cfg.stage==='queue'){
+     phase='awaiting-qa-followup';
+     let after;
+     for(let poll=0;poll<72;poll++){
+       await new Promise(r=>setTimeout(r,5000));
+       const current=await api('data');
+       const run=current.runs.find(r=>r.id===job.runId);
+       if(!run||['queued','running'].includes(run.status))continue;
+       assert.ok(run.status==='completed'&&run.summary.gmailTest===true&&run.summary.gmailTestSent===0);
+       const outgoing=current.messages.filter(m=>m.contact_id===match.id&&m.direction==='outbound');
+       const held=outgoing.filter(m=>m.kind==='followup'&&m.status==='queued'&&!m.provider_message_id&&m.attempt_count===0);
+       assert.ok(held.length===1&&held[0].ai_metadata.generation_contract===contract&&held[0].ai_metadata.followup_review.approved);
+       assert.ok(outgoing.length===3&&outgoing.filter(m=>m.status==='sent').length===2);
+       after=held[0];
+       break;
+     }
+     assert.ok(after&&cfg.link);
+     phase='unsubscribe-confirmation';
+     const url=new URL(cfg.link);
+     assert.ok(url.origin===origin&&!url.username&&!url.password&&url.pathname==='/api/daniel/unsubscribe');
+     assert.ok(url.searchParams.get('e')===cfg.address&&url.searchParams.get('t'));
+     const confirmation=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)});
+     assert.ok(confirmation.ok&&(await confirmation.text()).includes('Unsubscribe me'));
+     const before=await api('data');
+     assert.ok(!before.contacts.find(c=>c.id===match.id).suppressed_at&&before.messages.find(m=>m.id===after.id).status==='queued');
+     phase='unsubscribe-post';
+     const result=await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'List-Unsubscribe=One-Click',redirect:'error',signal:AbortSignal.timeout(20000)});
+     assert.ok(result.ok&&(await result.text()).includes('You are unsubscribed'));
+     const final=await api('data');
+     assert.ok(final.contacts.find(c=>c.id===match.id).suppressed_at);
+     assert.ok(final.messages.find(m=>m.id===after.id).status==='blocked');
+     assert.ok(!final.tasks.some(t=>t.contact_id===match.id&&t.status==='pending'));
+   }
  }
  phase='verified';
  await api('controls?qa='+cfg.stage+'-verified');
@@ -97,4 +130,4 @@ try{
  if(cookie)await api('logout',{}).catch(()=>{});
 }
 
-// Controlled stage resume 1798461016691
+// Controlled stage intro 1798462807499
