@@ -164,7 +164,7 @@ export async function runWorker(env=process.env,options={}){
      await sql`UPDATE daniel_sales.tasks SET status=${prepared?'completed':review?.retryable?'pending':'needs_review'},note=${prepared?'Draft preparation completed; delivery status is tracked separately.':'Prepared draft remains held: '+(review?.status || 'review_required')} WHERE id=${t.id}`;
      if(!prepared){summary.draftHolds=(summary.draftHolds || 0)+1;summary.health='needs_attention';}continue;
     }
-    const draft=effectiveSettings.required_draft_contract
+    const draft=options.gmailTest || effectiveSettings.required_draft_contract
      ? await generateReviewedFollowup(sql,c.id,env,{generator:options.generateDraft || generateDraft,reviewer:options.reviewFollowup})
      : await (options.generateDraft || generateDraft)(sql,c.id,'followup',env);
     const m=await saveDraft(sql,{...draft,idempotency_key:'task:'+t.id},'daniel-worker');
