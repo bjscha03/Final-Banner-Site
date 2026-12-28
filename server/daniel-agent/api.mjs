@@ -1,3 +1,4 @@
+import { setOutreachScope, assignBusinessCampaign } from './campaign-settings.mjs';
 import { verifySender, BOF_SENDER } from "./identity.mjs";
 import { database } from "./db.mjs";
 import { environment, allowedHost, publicConfig, mode, gmailTestRecipients } from "./config.mjs";
@@ -94,6 +95,8 @@ export async function handler(req, context = {}, deps = {}) {
       case '/api/daniel/logout':
         await sql`DELETE FROM daniel_sales.sessions WHERE token_hash=${s.token_hash}`;
         return json({ok:true},200,{'set-cookie':cookie('',0)});
+      case '/api/daniel/campaign/assign':
+        result=await assignBusinessCampaign(sql,input,s.actor);break;
       case '/api/daniel/prospect':
         result=await store.createProspect(sql,input,s.actor);break;
       case '/api/daniel/import': {
@@ -170,6 +173,9 @@ export async function handler(req, context = {}, deps = {}) {
         await sql`UPDATE daniel_sales.meetings SET status='cancelled' WHERE id=${v.uuid(input.id)}`;
         await store.audit(sql,s.actor,'meeting_cancelled','meeting',input.id);result={ok:true};break;
       case '/api/daniel/settings': {
+        if(Object.hasOwn(input,'outreach_scope') || Object.hasOwn(input,'expected_outreach_scope')) {
+          result=await setOutreachScope(sql,input,s.actor);break;
+        }
         if(input.auto_reply!==undefined && input.auto_reply!==false)v.fail('Prospect replies are permanently manual-only; auto_reply must remain false.',409);
         if(input.reply_mode!==undefined && input.reply_mode!=='manual_only')v.fail('Reply mode must remain manual_only.',409);
         const allowed=new Set(['paused','auto_reply','auto_prospect','auto_followup','cold_outreach_paused','reply_mode']);

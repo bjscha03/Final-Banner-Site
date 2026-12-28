@@ -1,4 +1,4 @@
-import {schoolIntroductionsEnabled} from './schools-policy.mjs';
+import {reviewedScopes,schoolIntroductionsEnabled} from './schools-policy.mjs';
 import {reviewedIntroduction} from './discovery.mjs';
 import {saveDraft,audit} from './store.mjs';
 import {routeApproval} from './automation.mjs';
@@ -10,7 +10,9 @@ export async function replenishQualifiedIntroductions(sql,env,settings,{now=new 
  const [candidate]=await sql`SELECT o.id AS opportunity_id,c.id AS contact_id,c.research
   FROM daniel_sales.opportunities o
   JOIN daniel_sales.contacts c ON c.account_id=o.account_id
-  WHERE (${settings.outreach_scope==='schools_only'}=false OR EXISTS (SELECT 1 FROM daniel_sales.accounts a WHERE a.id=o.account_id AND a.outreach_campaign='schools-2027' AND lower(btrim(a.segment))='education'))
+  JOIN daniel_sales.accounts a ON a.id=o.account_id
+  WHERE daniel_sales.campaign_eligible(${settings.outreach_scope ?? 'all'},a.outreach_campaign,a.segment)
+  AND (${settings.auto_prospect===true} OR (${schoolIntroductionsEnabled(settings)} AND a.outreach_campaign='schools-2027'))
   AND o.stage='qualified' AND c.suppressed_at IS NULL AND c.replied_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM daniel_sales.wave1_roster w WHERE w.contact_id=c.id OR w.account_id=o.account_id)
   AND c.research->>'verified'='true' AND c.research->>'requires_revalidation' IS DISTINCT FROM 'true'
@@ -19,7 +21,7 @@ export async function replenishQualifiedIntroductions(sql,env,settings,{now=new 
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.suppressions s WHERE lower(s.email)=lower(c.email))
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.contacts peer WHERE peer.account_id=c.account_id AND peer.replied_at IS NOT NULL)
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.audit_events e WHERE e.entity_type='opportunity' AND e.entity_id=o.id::text AND e.event_type IN ('qualified_intro_review_failed','qualified_intro_rebuild_failed') AND e.created_at>now()-interval '2 hours')
-  AND (${settings.outreach_scope==='schools_only'} OR EXISTS(SELECT 1 FROM daniel_sales.messages old WHERE old.contact_id=c.id AND old.kind='intro' AND old.status='draft'))
+  AND (${reviewedScopes.includes(settings.outreach_scope)} OR EXISTS(SELECT 1 FROM daniel_sales.messages old WHERE old.contact_id=c.id AND old.kind='intro' AND old.status='draft'))
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.messages waiting WHERE waiting.contact_id=c.id AND waiting.kind='intro' AND waiting.status='draft' AND (waiting.ai_metadata->>'outreach_offer_retry'='true' OR waiting.ai_metadata->>'outreach_offer_hold' IS NOT NULL))
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.messages m WHERE m.contact_id=c.id AND m.kind='intro' AND m.status IN ('queued','sending','sent','uncertain','pending_approval'))
   AND NOT EXISTS(SELECT 1 FROM daniel_sales.messages m WHERE m.contact_id=c.id AND m.kind='intro' AND m.idempotency_key=('qualified-rebuild:' || c.id::text))

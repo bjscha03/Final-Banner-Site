@@ -111,7 +111,7 @@ export async function runWorker(env=process.env,options={}){
   }
   if(initialSettings?.wave1_active || freshSettings.wave1_active){
    if(!liveCycle || !initialSettings?.wave1_active || !freshSettings.wave1_active ||
-      !schoolIntroductionsEnabled(freshSettings) || freshSettings.cold_outreach_paused ||
+      freshSettings.outreach_scope!=='schools_only' || !schoolIntroductionsEnabled(freshSettings) || freshSettings.cold_outreach_paused ||
       freshSettings.auto_prospect!==false || freshSettings.auto_followup!==false){
     summary.status='configuration_hold';summary.health='needs_attention';return summary;
    }
@@ -128,7 +128,8 @@ export async function runWorker(env=process.env,options={}){
    summary.status='completed';return summary;
   }
   // No production or controlled-test option authorizes prospect replies.
-  const effectiveSettings={...freshSettings,auto_reply:false,auto_prospect:options.gmailTest?options.discover===true:(freshSettings.auto_prospect || schoolIntroductionsEnabled(freshSettings))};
+  const effectiveSettings={...freshSettings,auto_reply:false,auto_prospect:options.gmailTest?options.discover===true:freshSettings.auto_prospect};
+  const canResearch=effectiveSettings.auto_prospect || schoolIntroductionsEnabled(effectiveSettings);
   summary.reconciliation=await reconcile(sql,env,token);
   if(!options.gmailTest) {
    try {summary.businessOfferRetries=await retryBusinessOfferDrafts(sql,effectiveSettings,env,{promoSql:options.promoSql});}
@@ -137,7 +138,11 @@ export async function runWorker(env=process.env,options={}){
   // Filter before LIMIT so manual reply tasks cannot starve autonomous bumps.
   const tasks=options.gmailTest
    ? await sql`SELECT t.* FROM daniel_sales.tasks t JOIN daniel_sales.contacts c ON c.id=t.contact_id WHERE t.status='pending' AND t.due_at<=now() AND t.kind='followup' AND lower(c.email)=ANY(${testRecipients}::text[]) AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true} ORDER BY t.due_at LIMIT 3`
-   : await sql`SELECT * FROM daniel_sales.tasks WHERE status='pending' AND due_at<=now() AND kind='followup' AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true} ORDER BY due_at LIMIT 3`;
+   : await sql`SELECT * FROM daniel_sales.tasks WHERE status='pending' AND due_at<=now() AND kind='followup'
+       AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true}
+       AND EXISTS (SELECT 1 FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id
+         WHERE c.id=tasks.contact_id AND daniel_sales.campaign_eligible(${effectiveSettings.outreach_scope ?? 'all'},a.outreach_campaign,a.segment))
+     ORDER BY due_at LIMIT 3`;
   for(const t of tasks){
    if(!await contactCampaignAllowed(sql,t.contact_id,effectiveSettings))continue;
    if(t.kind!=='followup' || effectiveSettings.auto_followup!==true || effectiveSettings.cold_outreach_paused)continue;
@@ -182,10 +187,10 @@ export async function runWorker(env=process.env,options={}){
     if(failure.status==='needs_review')summary.draftHolds=(summary.draftHolds || 0)+1;
    }
   }
-  if(!effectiveSettings.cold_outreach_paused && ((!options.gmailTest && effectiveSettings.auto_prospect) || (options.gmailTest && options.discover))){
+  if(!effectiveSettings.cold_outreach_paused && ((!options.gmailTest && canResearch) || (options.gmailTest && options.discover))){
    try{summary.discovery=await discover(sql,env,effectiveSettings,options);}catch(e){summary.discoveryError=String(e.message).slice(0,500);summary.health='needs_attention';}
   }
-  if(!options.gmailTest && effectiveSettings.auto_prospect && !effectiveSettings.cold_outreach_paused){
+  if(!options.gmailTest && canResearch && !effectiveSettings.cold_outreach_paused){
    try{summary.qualifiedSupply=await replenishQualifiedIntroductions(sql,env,effectiveSettings,{now:options.now||new Date(),promoSql:options.promoSql});}
    catch(e){summary.qualifiedSupplyError=String(e.message).slice(0,250);summary.health='needs_attention';}
   }

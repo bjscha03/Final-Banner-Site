@@ -1,3 +1,4 @@
+import { BUSINESS_CAMPAIGN, businessCampaignAccount, schoolCampaignAccount } from './schools-policy.mjs';
 import { normalizeEmail, isEndBuyer } from "./operations.mjs";
 import { validateOpportunity } from "./policy.mjs";
 export function fail(message, status = 400) {
@@ -60,7 +61,9 @@ export function prospect(input) {
   if (p.location_count !== null && (!Number.isInteger(p.location_count) || p.location_count < 1))
     fail("Location count must be positive");
   if (!isEndBuyer(p)) fail("Supplier and print vendor prospects are excluded");
-  if(p.outreach_campaign && (p.outreach_campaign!=='schools-2027' || p.segment.toLowerCase()!=='education'))fail('Schools campaign imports require outreach_campaign=schools-2027 and segment=Education.');
+  if (p.outreach_campaign === BUSINESS_CAMPAIGN) {
+    if (!businessCampaignAccount(p)) fail('Choose an eligible corporate segment for business-2027.');
+  } else if (p.outreach_campaign && !schoolCampaignAccount(p)) fail('Schools campaign imports require outreach_campaign=schools-2027 and segment=Education.');
   return p;
 }
 export function opportunity(input) {

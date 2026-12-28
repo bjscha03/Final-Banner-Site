@@ -1,4 +1,4 @@
-import {schoolCampaignAccount} from './schools-policy.mjs';
+import {campaignAllowed,schoolCampaignAccount} from './schools-policy.mjs';
 import { neon } from '@neondatabase/serverless';
 import promotion from '../../netlify/functions/_shared/outreach-business-promotion.cjs';
 import { offerText as legacyOfferText } from './team-offer.mjs';
@@ -28,6 +28,8 @@ export async function prepareBusinessOffer(sql, message, {env=environment(),prom
   if(!contact) throw Error('Business offer contact is missing');
   const [settings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
   if(settings?.outreach_scope==='schools_only' && !schoolCampaignAccount(contact)) throw Object.assign(Error('Custom introduction codes are restricted to the schools campaign. Non-school offers remain shared-code/manual after a confirmed reply.'),{code:'SCHOOL_CAMPAIGN_REQUIRED'});
+  if(!campaignAllowed(settings,contact))
+    throw Object.assign(Error('Business offer requires an enrolled account with a matching segment.'),{code:'CAMPAIGN_SCOPE_HOLD'});
   let offer;
   try {
     if(!String(contact.company || '').toUpperCase().replace(/[^A-Z0-9]/g,'')) {

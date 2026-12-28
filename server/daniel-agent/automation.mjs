@@ -1,4 +1,4 @@
-import {contactCampaignAllowed} from './schools-policy.mjs';
+import {contactCampaign,campaignAllowed,introEnabledForAccount,schoolIntroductionsEnabled} from './schools-policy.mjs';
 import { approvedOfferText } from './team-offer.mjs';
 import { routinePolicyText } from './policy.mjs';
 import { createHash } from 'node:crypto';
@@ -41,13 +41,15 @@ export function introductionEligible(message,knowledge,research,now=new Date(),e
 }
 export async function routeApproval(sql,message,settings,env=process.env,{followupReviewer=reviewFollowup,promoSql}={}) {
  if(!['draft','pending_approval'].includes(message.status))return {status:'not_reviewable'};
- if(!await contactCampaignAllowed(sql,message.contact_id,settings))return {status:'campaign_scope_hold'};
+ const account=await contactCampaign(sql,message.contact_id,settings);
+ if(!campaignAllowed(settings,account))return {status:'campaign_scope_hold'};
  if(message.kind==='reply')return {status:'manual_reply_only'};
  if(!['intro','followup'].includes(message.kind))return {status:'policy_hold',reason:'invalid_message_kind'};
  // Existing legacy records are not opened, rewritten, approved or deleted.
  if(settings.required_draft_contract && (settings.required_draft_contract!==DRAFT_CONTRACT || message.ai_metadata?.generation_contract!==DRAFT_CONTRACT))return {status:'legacy_hold'};
  if(settings.cold_outreach_paused)return {status:'cold_outreach_hold'};
- if(!automationEnabled({...settings,paused:false},message.kind))return {status:'automation_disabled'};
+ if(!automationEnabled({...settings,paused:false},message.kind) ||
+   (message.kind==='intro' && !introEnabledForAccount(settings,account)))return {status:'automation_disabled'};
  const [knowledge]=await sql`SELECT * FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1`;
  const meta=message.ai_metadata || {};
  if(!knowledge?.facts || meta.knowledge_version!==knowledge.version || !Array.isArray(meta.fact_ids)
@@ -107,7 +109,14 @@ export async function routeApproval(sql,message,settings,env=process.env,{follow
 
 export async function retryBusinessOfferDrafts(sql,settings,env,options={}) {
  if(options.gmailTest || settings.paused || settings.cold_outreach_paused)return {retried:0};
- const drafts=await sql`SELECT * FROM daniel_sales.messages WHERE status='draft' AND ((kind='intro' AND ${settings.auto_prospect===true}) OR (kind='followup' AND ${settings.auto_followup===true})) AND ai_metadata->>'outreach_offer_retry'='true' AND (${settings.outreach_scope==='schools_only'}=false OR EXISTS (SELECT 1 FROM daniel_sales.contacts school_c JOIN daniel_sales.accounts school_a ON school_a.id=school_c.account_id WHERE school_c.id=messages.contact_id AND school_a.outreach_campaign='schools-2027' AND lower(btrim(school_a.segment))='education')) ORDER BY updated_at,id LIMIT 10`;
+ const drafts=await sql`SELECT m.* FROM daniel_sales.messages m
+   JOIN daniel_sales.contacts c ON c.id=m.contact_id JOIN daniel_sales.accounts a ON a.id=c.account_id
+   WHERE m.status='draft' AND m.ai_metadata->>'outreach_offer_retry'='true'
+     AND daniel_sales.campaign_eligible(${settings.outreach_scope ?? 'all'},a.outreach_campaign,a.segment)
+     AND ((m.kind='intro' AND (${settings.auto_prospect===true} OR
+          (${schoolIntroductionsEnabled(settings)} AND a.outreach_campaign='schools-2027')))
+          OR (m.kind='followup' AND ${settings.auto_followup===true}))
+   ORDER BY m.updated_at,m.id LIMIT 10`;
  for(const message of drafts) {
   try {
    const outcome=await routeApproval(sql,message,settings,env,options);
