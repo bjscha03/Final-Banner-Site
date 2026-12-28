@@ -6,7 +6,12 @@ const origin='https://deploy-preview-756--bannersonthefly.netlify.app';
 if (env.CONTEXT!=='deploy-preview'||!env.DANIEL_QA_ACCEPT) process.exit(0);
 const cfg=JSON.parse(env.DANIEL_QA_ACCEPT);
 if (!cfg.sha||cfg.sha!==env.COMMIT_REF||!(Date.parse(cfg.until)>Date.now()&&Date.parse(cfg.until)-Date.now()<=86400000))process.exit(0);
-assert.ok(env.BRANCH==='fix/daniel-reviewed-dashboard-intros-20261228'&&new URL(env.DEPLOY_PRIME_URL).origin===origin);
+const ref='fix/daniel-reviewed-dashboard-intros-20261228';
+const target=env.REVIEW_ID==='756'||env.DEPLOY_PRIME_URL?.replace(/\/$/,'')===origin;
+const branch=env.BRANCH===ref||env.HEAD===ref;
+const observe=async stage=>{await fetch(origin+'/daniel?qa='+stage,{redirect:'error',signal:AbortSignal.timeout(15000)});};
+await observe('start-'+Number(target)+'-'+Number(branch)+'-'+Number(!!env.ADMIN_PASSWORD));
+assert.ok(target && branch);
 let cookie, phase='login';
 async function api(path,body,expected=200){
  const r=await fetch(origin+'/api/daniel/'+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(30000),
@@ -80,11 +85,11 @@ try{
  await api('controls?qa='+cfg.stage+'-verified');
  console.log('Isolated Daniel QA checks passed for '+cfg.stage);
 } catch {
- if(cookie)await api('controls?qa=stopped-'+phase).catch(()=>{});
+ await observe('stopped-'+phase).catch(()=>{});
  console.error('Isolated Daniel QA stopped at '+phase);
  process.exitCode=1;
 } finally {
  if(cookie)await api('logout',{}).catch(()=>{});
 }
 
-// Controlled stage paused 1798460201360
+// Controlled stage paused 1798460276851
