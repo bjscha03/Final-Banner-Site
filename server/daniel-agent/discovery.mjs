@@ -93,6 +93,9 @@ export async function reviewedIntroduction(sql,env,contactId,evidence,{gmailTest
  let generated;
  for(let revision=0;revision<3;revision++){
   generated=await draft(sql,contactId,'intro',env,undefined,0,feedback);
+  // Persist the same bytes that the content reviewer approves.
+  generated.subject=generated.subject.trim();
+  generated.body=generated.body.trim();
   if(gmailTest)generated.subject='[Daniel QA '+runId.slice(0,8)+'] '+generated.subject;
   const templateReason=introTemplateVeto(generated.subject,generated.body);
   if(templateReason){
@@ -145,6 +148,35 @@ export async function discover(sql,env,settings,{gmailTest=false,now=new Date(),
     }
     // Forward-looking discovery only. Never reopen, approve, delete or
     // supersede the existing pending backlog to make throughput look better.
+    // A failed generation can leave an independently verified QA contact.
+    // Never replace its inbox or create another prospect for the same test.
+    async function finishIntroduction(contactId,accountId,evidence) {
+      const generated=await reviewedIntroduction(sql,env,contactId,evidence,{gmailTest,runId:run.id,research,draft});
+      const m=await saveDraft(sql,{...generated,idempotency_key:'discovery:'+contactId},'daniel-research');
+      const approval=await routeApproval(sql,m,settings,env,{promoSql});
+      await sql`UPDATE daniel_sales.discovery_runs SET status='completed',completed_at=now(),evidence=${JSON.stringify({contact_id:contactId,message_id:m.id,...evidence})}::jsonb WHERE id=${run.id}`;
+      await audit(sql,'daniel-research','research_completed','account',accountId,{research:run.id,message:m.id,approval_status:approval?.status});
+      return {status:'completed',approvalStatus:approval?.status,contactId,messageId:m.id,company:evidence.company,originalRecipient:evidence.email,testRecipient:gmailTest?qa[0]:undefined};
+    }
+    if(gmailTest){
+      const [qaContact]=await sql`SELECT c.id,c.account_id,c.research,
+          c.suppressed_at IS NULL AND c.replied_at IS NULL AND
+          EXISTS (SELECT 1 FROM daniel_sales.opportunities o WHERE o.account_id=c.account_id AND o.stage='qualified')
+          AND NOT EXISTS (SELECT 1 FROM daniel_sales.contacts p WHERE p.account_id=c.account_id AND p.replied_at IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM daniel_sales.suppressions s WHERE s.email IN (lower(c.email),lower(c.research->>'email')))
+          AND NOT EXISTS (SELECT 1 FROM daniel_sales.messages m WHERE m.contact_id=c.id)
+          AND NOT EXISTS (SELECT 1 FROM daniel_sales.approvals ap JOIN daniel_sales.opportunities o
+            ON o.id=ap.opportunity_id WHERE o.account_id=c.account_id)
+          AS untouched FROM daniel_sales.contacts c WHERE lower(c.email)=${qa[0]}`;
+      if(qaContact){
+        const evidence=qaContact.research,age=Date.now()-Date.parse(evidence?.verified_at);
+        if(!qaContact.untouched || evidence?.qa!==true || evidence.verified!==true || evidence.recurring_buyer!==true ||
+            evidence.requires_revalidation || !evidence.reviewer?.response_id || !evidence.research_response_id ||
+            !(age>=0 && age<7*86400000)) throw Error('The controlled inbox already has a contact that cannot be resumed');
+        return await finishIntroduction(qaContact.id,qaContact.account_id,evidence);
+      }
+    }
+    let qaCreated=false;
     const rejected=[];
     for(let attempt=0;attempt<3;attempt++){
     try {
@@ -175,15 +207,11 @@ export async function discover(sql,env,settings,{gmailTest=false,now=new Date(),
     const [suppression]=await sql`SELECT email FROM daniel_sales.suppressions WHERE email=${c.email.toLowerCase()}`;
     if(duplicate||suppression)throw Error('Duplicate or suppressed research candidate');
     const p=await createProspect(sql,{name:c.company,website:c.website,segment:c.segment,location_count:null,email:gmailTest?qa[0]:c.email,contact_name:c.company+' team',role:'Published business inbox',source_url:c.contact_url,notes:JSON.stringify(evidence),next_action:'Review researched introduction'},'daniel-research');
+    qaCreated=gmailTest;
     await sql`UPDATE daniel_sales.contacts SET research=${JSON.stringify({...evidence,qa:gmailTest})}::jsonb WHERE id=${p.contact_id}`;
     await sql`UPDATE daniel_sales.opportunities SET stage='qualified' WHERE id=${p.opportunity_id}`;
-    const generated=await reviewedIntroduction(sql,env,p.contact_id,evidence,{gmailTest,runId:run.id,research,draft});
-    const m=await saveDraft(sql,{...generated,idempotency_key:'discovery:'+p.contact_id},'daniel-research');
-    const approval=await routeApproval(sql,m,settings,env,{promoSql});
-    await sql`UPDATE daniel_sales.discovery_runs SET status='completed',completed_at=now(),evidence=${JSON.stringify({contact_id:p.contact_id,message_id:m.id,...evidence})}::jsonb WHERE id=${run.id}`;
-    await audit(sql,'daniel-research','research_completed','account',p.id,{research:run.id,message:m.id,approval_status:approval?.status});
-    return {status:'completed',approvalStatus:approval?.status,contactId:p.contact_id,messageId:m.id,company:c.company,originalRecipient:c.email,testRecipient:gmailTest?qa[0]:undefined};
-    } catch(e){await audit(sql,'daniel-research','candidate_rejected','research',run.id,{attempt:attempt+1,reason:String(e.message).slice(0,500)});if(attempt===2)throw e;}
+    return await finishIntroduction(p.contact_id,p.id,evidence);
+    } catch(e){await audit(sql,'daniel-research','candidate_rejected','research',run.id,{attempt:attempt+1,reason:String(e.message).slice(0,500)});if(qaCreated||attempt===2)throw e;}
     }
   } catch(e){await sql`UPDATE daniel_sales.discovery_runs SET status='failed',completed_at=now(),error=${String(e.message).slice(0,500)} WHERE id=${run.id}`;throw e;}
 }

@@ -148,11 +148,8 @@ export async function draftDashboardIntro(sql, env, contactId, actor, {
   const generated = await reviewedIntroduction(sql, env, contactId, row.research, {
     research: review,
     draft: async (...args) => {
-      let result;
-      try { result = await draft(...args); }
+      try { return await draft(...args); }
       catch { fail('The AI service could not generate a valid introduction. Refresh the account and retry.', 502); }
-      // saveDraft trims both fields. Review and hash those exact same bytes.
-      return { ...result, subject: result.subject.trim(), body: result.body.trim() };
     },
   });
   const meta = generated.ai_metadata;

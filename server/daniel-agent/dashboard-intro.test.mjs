@@ -228,3 +228,38 @@ test('controlled acceptance cannot issue promotions through the live database or
   assert.throws(()=>testCheckout({...cfg,DANIEL_DATABASE_URL:cfg.DATABASE_URL}),/isolated preview/);
   assert.throws(()=>testCheckout({...cfg,DANIEL_GMAIL_TEST_UNTIL:'2000-01-01'}),/expired/);
 });
+
+import { discover } from './discovery.mjs';
+test('preview resumes one researched but undrafted QA inbox, with no second prospect or approval on replay', async t => {
+  const {sql, contact_id,opts} = await setup(t,'acceptance@example.test');
+  const config={...env,CONTEXT:'deploy-preview',DANIEL_GMAIL_TEST_RECIPIENTS:'acceptance@example.test',
+    DANIEL_GMAIL_TEST_UNTIL:new Date(Date.now()+3600000).toISOString()};
+  const proof={...company,verified:true,qa:true,reviewer:{response_id:'qualified'},research_response_id:'search',
+    verified_at:new Date().toISOString(),facts:[{url:source,quote:'We operate 243 restaurants in multiple states.'},...facts]};
+  await sql`UPDATE daniel_sales.contacts SET research=${JSON.stringify(proof)}::jsonb WHERE id=${contact_id}`;
+  await sql`UPDATE daniel_sales.opportunities SET stage='qualified'`;
+  const [settings]=await sql`SELECT * FROM daniel_sales.settings`;
+  let reviewCount=0, draftCount=0;
+  const options={gmailTest:true,promoSql:sql,runId:'first',
+    draft:(query,id,kind,config)=>generateDraft(query,id,kind,config,async(_url,req)=>{
+      draftCount++;
+      const input=JSON.parse(JSON.parse(req.body).messages.at(-1).content);
+      assert.equal(input.intro_anchor_quote.quote,facts[0].quote);
+      const valid={subject:'East garden check-in',body:'A vinyl banner could mark check-in at your weekend garden tours. Would an east gate layout help?',reason:'Based on the verified tour schedule.',classification:'routine_product',requires_approval:false,fact_ids:['products']};
+      return Response.json({model:'fixture',choices:[{message:{content:JSON.stringify(valid)}}]});
+    }),
+    research:async (_env,_prompt,input)=>{
+      assert.match(input.draft.subject,/^\[Daniel QA /);
+      reviewCount++;
+      return {responseId:'review-id',value:{approved:true,reason:'Grounded'}};
+    }};
+  const result=await discover(sql,config,settings,options);
+  assert.equal(result.contactId,contact_id);
+  assert.equal(result.approvalStatus,'approved');
+  await assert.rejects(discover(sql,config,settings,{...options,runId:'second'}),/cannot be resumed/);
+  assert.equal(reviewCount,1);
+  assert.equal(draftCount,1);
+  assert.deepEqual(await sql`SELECT id FROM daniel_sales.contacts`,[{id:contact_id}]);
+  assert.deepEqual(await sql`SELECT status FROM daniel_sales.messages`,[{status:'queued'}]);
+  assert.deepEqual(await sql`SELECT decision FROM daniel_sales.approvals`,[{decision:'approved'}]);
+});
