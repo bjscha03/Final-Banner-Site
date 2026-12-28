@@ -55,7 +55,7 @@ try{
    }
  }else {
    assert.ok(!d.settings.paused&&d.settings.auto_followup&&d.settings.auto_prospect);
-   assert.ok(['discover','intro','followup','queue','suppressed'].includes(cfg.stage));
+   assert.ok(['discover','resume','intro','followup','queue','suppressed'].includes(cfg.stage));
    if(cfg.stage==='discover'){
      assert.ok(!contacts.length&&!d.suppressions.some(s=>s.email===cfg.address));
    }else{
@@ -63,6 +63,7 @@ try{
      assert.ok(messages.every(m=>m.ai_metadata.generation_contract===contract));
      assert.ok(sent.every(m=>m.ai_metadata.gmail_test===true&&m.provider_message_id));
      assert.ok(cfg.stage==='suppressed'?match.suppressed_at:!match.suppressed_at);
+     if(cfg.stage==='resume')assert.ok(!messages.length&&!pending.length&&match.research.verified&&match.research.reviewer.response_id);
      if(cfg.stage==='intro')assert.ok(!sent.length&&queued.length===1&&queued[0].kind==='intro'&&queued[0].ai_metadata.research_review.approved);
      if(cfg.stage==='followup')assert.ok(sent.length===1&&sent[0].kind==='intro'&&
         ((pending.length===1&&!queued.length)||(queued.length===1&&queued[0].kind==='followup'&&queued[0].ai_metadata.followup_review.approved)));
@@ -78,7 +79,11 @@ try{
      }
    }
    phase='controlled-run';
-   const job=await api('test/gmail/run',{discover:cfg.stage==='discover',...(cfg.testNow?{testNow:cfg.testNow}:{})});
+   if(cfg.stage==='resume'){
+     const response=await api('draft/ai',{contact_id:match.id,kind:'intro'},422);
+     assert.match(response.error,/controlled Gmail test/);
+   }
+   const job=await api('test/gmail/run',{discover:['discover','resume'].includes(cfg.stage),...(cfg.testNow?{testNow:cfg.testNow}:{})});
    assert.ok(job.status==='queued'&&job.runId);
  }
  phase='verified';
@@ -92,4 +97,4 @@ try{
  if(cookie)await api('logout',{}).catch(()=>{});
 }
 
-// Controlled stage discover 1798460326943
+// Controlled stage resume 1798461016691
