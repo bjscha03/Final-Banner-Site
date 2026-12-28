@@ -138,12 +138,11 @@ export async function runWorker(env=process.env,options={}){
   // Filter before LIMIT so manual reply tasks cannot starve autonomous bumps.
   const tasks=options.gmailTest
    ? await sql`SELECT t.* FROM daniel_sales.tasks t JOIN daniel_sales.contacts c ON c.id=t.contact_id WHERE t.status='pending' AND t.due_at<=now() AND t.kind='followup' AND lower(c.email)=ANY(${testRecipients}::text[]) AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true} ORDER BY t.due_at LIMIT 3`
-   : await sql`SELECT t.* FROM daniel_sales.tasks t
-     JOIN daniel_sales.contacts c ON c.id=t.contact_id JOIN daniel_sales.accounts a ON a.id=c.account_id
-     WHERE t.status='pending' AND t.due_at<=now() AND t.kind='followup'
+   : await sql`SELECT * FROM daniel_sales.tasks WHERE status='pending' AND due_at<=now() AND kind='followup'
        AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true}
-       AND daniel_sales.campaign_eligible(${effectiveSettings.outreach_scope ?? 'all'},a.outreach_campaign,a.segment)
-     ORDER BY t.due_at LIMIT 3`;
+       AND EXISTS (SELECT 1 FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id
+         WHERE c.id=tasks.contact_id AND daniel_sales.campaign_eligible(${effectiveSettings.outreach_scope ?? 'all'},a.outreach_campaign,a.segment))
+     ORDER BY due_at LIMIT 3`;
   for(const t of tasks){
    if(!await contactCampaignAllowed(sql,t.contact_id,effectiveSettings))continue;
    if(t.kind!=='followup' || effectiveSettings.auto_followup!==true || effectiveSettings.cold_outreach_paused)continue;

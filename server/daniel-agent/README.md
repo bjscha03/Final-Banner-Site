@@ -50,3 +50,33 @@ Acceptance requires `DANIEL_GMAIL_TEST_RECIPIENTS` (one to three exact owner-con
 ## Autonomous acceptance
 
 `tests/autonomous-acceptance.mjs` verifies independently discovered research, automatic introduction approval, actual owner-only Gmail sends, threaded follow-up and response, opt-out cancellation, the actual emailed report, and final closed test gates. The test worker may run while paused only through an expiring exact-recipient acceptance permission; persisted pause and automation settings never need to be enabled. The real researched address is preserved as evidence and never used as the test recipient. Business signatures use the centralized verified address, PO Box 368, Crestwood, KY 40014.
+
+## Reviewed outreach scope
+
+The setting is `daniel_sales.settings.outreach_scope` on row 1. The dashboard offers two choices.
+
+| Scope | School enrollment | Business enrollment |
+| --- | --- | --- |
+| `schools_only` | `Education` with `schools-2027` | Held |
+| `schools_and_corporate` | Same school rule, review and school offer | `business-2027` and one of the six segments below |
+
+The business segments are `restaurant franchisee`, `retail chain`, `property management`, `contractor`, `event organization` and `corporate team`. Segment comparisons ignore casing and surrounding spaces. Campaign IDs must match exactly. Neither scope enrolls existing accounts by segment. The historic unrestricted value is unavailable in the dashboard.
+
+### First installation on an existing production database
+
+Keep Daniel paused with prospecting and follow-ups off and replies manual. Have Maren review the PR first. The earlier application recognizes only `schools_only` as restricted. Giving it an unknown value would let unmarked accounts through its campaign filter. The earlier database constraint also rejects the new value.
+
+After the matching application is deployed, use the dedicated Daniel database owner connection with standard PostgreSQL environment or service configuration. From the repository root, this one command installs migration 011 and selects the combined scope together. Keep credentials out of command history.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f server/daniel-agent/migrations/011_schools_and_corporate.sql -f server/daniel-agent/configure-schools-and-corporate.sql
+```
+
+The command stops on unsafe controls and rolls back both changes on error. It leaves all execution switches, the draft contract, existing approvals and account enrollments unchanged. Apply only 011 on an existing installation. Replaying earlier migrations can replace separately installed roster protections. Confirm `controls.outreachScope`, `paused`, `autoProspect`, `autoFollowup` and `autoReply` at the authenticated `GET /api/daniel/controls` endpoint. The expected values are `schools_and_corporate`, `true`, `false`, `false` and `false`.
+
+### Later changes and enrollment
+
+1. In **Settings → Outreach scope**, choose the proposed scope, review the current and new values and confirm. Repeat the process with **Schools only** to reverse eligibility. No deployment or migration is needed for later changes. The server rejects stale scope reviews, changes bundled with other settings, enabled automation and active workers.
+2. Use **Add prospect** with the matching segment and campaign, or include `"outreach_campaign": "business-2027"` on each eligible JSON import row. For an existing unmarked, researched business, open the prospect and confirm **Assign to business-2027**. This marks the account for verification. It never approves a draft.
+3. Choose **Generate AI intro**. The exact shared address must be published on an official HTTPS page. A scheduling address must also match the company domain and pass independent review for general business or operations use. A patient-only or appointment-only address fails. Company qualification requires two supported quotes, a recurring or multi-location end buyer and an appropriate signage use. Failed checks appear in the account and audit log with the failing stage.
+4. A reviewed draft is still subject to the normal approval, suppression, contract, pacing and send controls. The school introduction switch cannot authorize corporate prospecting. Business introductions require the existing prospecting switch and follow-ups require their own switch. Launch is a separate decision.
