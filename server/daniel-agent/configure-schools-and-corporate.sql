@@ -1,8 +1,8 @@
 -- One-time scope selection for the paused Daniel database. Run only with
--- the matching application deployed. Always apply 011 before selecting the
+-- the matching application deployed. Always apply 012 before selecting the
 -- new scope. To install and select atomically from server/daniel-agent:
--- psql -v ON_ERROR_STOP=1 --single-transaction -f migrations/011_schools_and_corporate.sql -f configure-schools-and-corporate.sql
--- If 011 is already installed, run this file alone. Do not replay 001–010.
+-- psql -v ON_ERROR_STOP=1 --single-transaction -f migrations/012_schools_and_corporate.sql -f configure-schools-and-corporate.sql
+-- If 012 is already installed, run this file alone. Do not replay 001–011.
 DO $$
 DECLARE
   prior daniel_sales.settings;
@@ -11,7 +11,7 @@ BEGIN
   IF to_regprocedure('daniel_sales.campaign_eligible(text,text,text)') IS NULL
      OR position('daniel_sales.campaign_eligible(' IN pg_get_functiondef(
        'daniel_sales.claim_dispatch_message(uuid,integer,text)'::regprocedure))=0
-  THEN RAISE EXCEPTION 'Install Daniel migration 011 first'; END IF;
+  THEN RAISE EXCEPTION 'Install Daniel migration 012 first'; END IF;
 
   -- Refuse an active worker and prevent a new lease during this transaction.
   LOCK TABLE daniel_sales.worker_locks IN SHARE ROW EXCLUSIVE MODE NOWAIT;

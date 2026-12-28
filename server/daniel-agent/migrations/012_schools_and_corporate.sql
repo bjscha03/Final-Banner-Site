@@ -1,5 +1,5 @@
 -- Extend the common claim used by claim_message and claim_test_message.
--- Apply only 011 to an existing 010 installation. The live wave1_policy
+-- Apply only 012 to an existing 011 installation. The live wave1_policy
 -- also protects Wave 2 and is deliberately left in place. No scope switch
 -- or enrollment occurs here. See configure-schools-and-corporate.sql.
 CREATE OR REPLACE FUNCTION daniel_sales.campaign_eligible(scope text, campaign text, segment text)

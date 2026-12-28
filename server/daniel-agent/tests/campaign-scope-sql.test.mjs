@@ -6,7 +6,7 @@ import { statements } from '../migrate.mjs';
 import { DRAFT_CONTRACT } from '../recovery-policy.mjs';
 import { createTestDatabase } from './test-database.mjs';
 
-const migration = await readFile(new URL('../migrations/011_schools_and_corporate.sql', import.meta.url), 'utf8');
+const migration = await readFile(new URL('../migrations/012_schools_and_corporate.sql', import.meta.url), 'utf8');
 const corporate = ['restaurant franchisee', 'retail chain', 'property management',
   'contractor', 'event organization', 'corporate team'];
 
@@ -57,7 +57,7 @@ async function fixture(t) {
   return {...f, check, ids, contact};
 }
 
-test('011 claim and test claim enforce each exact campaign pair for intros and follow-ups', async t => {
+test('012 claim and test claim enforce each exact campaign pair for intros and follow-ups', async t => {
   const {sql, check} = await fixture(t);
   await sql`UPDATE daniel_sales.settings SET outreach_scope='schools_and_corporate',schools_intro_enabled=true`;
   for (const kind of ['intro', 'followup']) {
@@ -76,7 +76,7 @@ test('011 claim and test claim enforce each exact campaign pair for intros and f
   }
 });
 
-test('011 isolates switches for the combined scope and retains schools_only and all claim rules', async t => {
+test('012 isolates switches for the combined scope and retains schools_only and all claim rules', async t => {
   const {sql, check, ids} = await fixture(t);
   const school = (ok, kind='intro') => check('Education','schools-2027',kind,ok);
   const business = (ok, kind='intro') => check('contractor','business-2027',kind,ok);
@@ -115,7 +115,7 @@ test('011 isolates switches for the combined scope and retains schools_only and 
 const configure = await readFile(new URL('../configure-schools-and-corporate.sql', import.meta.url), 'utf8');
 const apply = (sql, ...scripts) => sql.transaction(scripts.flatMap(statements).map(stmt => sql(stmt)));
 
-test('011 replays without selecting a scope, enrolling a contact, rewriting approvals or replacing the roster policy', async t => {
+test('012 replays without selecting a scope, enrolling a contact, rewriting approvals or replacing the roster policy', async t => {
   const {sql, contact} = await fixture(t);
   await sql`UPDATE daniel_sales.settings SET paused=true,auto_prospect=false,auto_followup=false,
       outreach_scope='schools_only',schools_intro_enabled=true`;
@@ -143,7 +143,7 @@ test('011 replays without selecting a scope, enrolling a contact, rewriting appr
   assert.deepEqual(eligibility, {unrestricted:true,missing:false,unknown:false});
 });
 
-test('011 and guarded scope selection roll back together on a stale state, and change only the paused scope once', async t => {
+test('012 and guarded scope selection roll back together on a stale state, and change only the paused scope once', async t => {
   const {sql} = await fixture(t);
   // Model the additional production controls absent from fresh databases.
   await sql`ALTER TABLE daniel_sales.settings ADD COLUMN wave2_active boolean NOT NULL DEFAULT false,

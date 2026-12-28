@@ -66,13 +66,13 @@ The business segments are `restaurant franchisee`, `retail chain`, `property man
 
 Keep Daniel paused with prospecting and follow-ups off and replies manual. Have Maren review the PR first. The earlier application recognizes only `schools_only` as restricted. Giving it an unknown value would let unmarked accounts through its campaign filter. The earlier database constraint also rejects the new value.
 
-After the matching application is deployed, use the dedicated Daniel database owner connection with standard PostgreSQL environment or service configuration. From the repository root, this one command installs migration 011 and selects the combined scope together. Keep credentials out of command history.
+After the matching application is deployed, use the dedicated Daniel database owner connection with standard PostgreSQL environment or service configuration. From the repository root, this one command installs migration 012 and selects the combined scope together. Keep credentials out of command history.
 
 ```sh
-psql -X -v ON_ERROR_STOP=1 --single-transaction -f server/daniel-agent/migrations/011_schools_and_corporate.sql -f server/daniel-agent/configure-schools-and-corporate.sql
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f server/daniel-agent/migrations/012_schools_and_corporate.sql -f server/daniel-agent/configure-schools-and-corporate.sql
 ```
 
-The command stops on unsafe controls and rolls back both changes on error. It leaves all execution switches, the draft contract, existing approvals and account enrollments unchanged. Apply only 011 on an existing installation. Replaying earlier migrations can replace separately installed roster protections. Confirm `controls.outreachScope`, `paused`, `autoProspect`, `autoFollowup` and `autoReply` at the authenticated `GET /api/daniel/controls` endpoint. The expected values are `schools_and_corporate`, `true`, `false`, `false` and `false`.
+The command stops on unsafe controls and rolls back both changes on error. It leaves all execution switches, the draft contract, existing approvals and account enrollments unchanged. On production, the 011 runtime grants are already installed. Apply only 012. Replaying earlier migrations can replace separately installed roster protections. Confirm `controls.outreachScope`, `paused`, `autoProspect`, `autoFollowup` and `autoReply` at the authenticated `GET /api/daniel/controls` endpoint. The expected values are `schools_and_corporate`, `true`, `false`, `false` and `false`.
 
 ### Later changes and enrollment
 
