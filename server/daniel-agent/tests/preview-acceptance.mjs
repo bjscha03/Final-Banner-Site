@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 const env=process.env;
 const origin='https://deploy-preview-756--bannersonthefly.netlify.app';
-if (env.CONTEXT!=='deploy-preview'||env.BRANCH!=='fix/daniel-reviewed-dashboard-intros-20261228'||
-    env.REVIEW_ID!=='756'||env.DEPLOY_PRIME_URL!==origin||!env.DANIEL_QA_ACCEPT) process.exit(0);
+if (env.CONTEXT!=='deploy-preview'||!env.DANIEL_QA_ACCEPT) process.exit(0);
 const cfg=JSON.parse(env.DANIEL_QA_ACCEPT);
 if (!cfg.sha||cfg.sha!==env.COMMIT_REF||!(Date.parse(cfg.until)>Date.now()&&Date.parse(cfg.until)-Date.now()<=86400000))process.exit(0);
+assert.ok(env.BRANCH==='fix/daniel-reviewed-dashboard-intros-20261228'&&new URL(env.DEPLOY_PRIME_URL).origin===origin);
 let cookie, phase='login';
 async function api(path,body,expected=200){
  const r=await fetch(origin+'/api/daniel/'+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(30000),
@@ -41,8 +41,13 @@ try{
  const contract='daniel-strict-metadata-20261102';
  phase='fixtures';
  assert.ok(!d.messages.some(m=>['uncertain','sending'].includes(m.status)||m.status==='queued'&&m.contact_id!==match?.id));
- if(cfg.stage==='preflight') {
+ if(cfg.stage==='preflight'||cfg.stage==='paused') {
    assert.ok(d.settings.paused&&!d.settings.auto_followup&&!d.settings.auto_prospect&&!contacts.length);
+   if(cfg.stage==='paused'){
+     phase='paused';
+     const job=await api('test/gmail/run',{discover:false});
+     assert.ok(job.status==='queued'&&job.runId);
+   }
  }else {
    assert.ok(!d.settings.paused&&d.settings.auto_followup&&d.settings.auto_prospect);
    assert.ok(['discover','intro','followup','queue','suppressed'].includes(cfg.stage));
@@ -82,4 +87,4 @@ try{
  if(cookie)await api('logout',{}).catch(()=>{});
 }
 
-// Controlled stage preflight 1798459949055
+// Controlled stage paused 1798460201360
