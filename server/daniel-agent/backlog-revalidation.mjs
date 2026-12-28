@@ -1,14 +1,16 @@
+import {businessCampaignAccount, COMBINED_SCOPE} from './schools-policy.mjs';
 import {audit} from './store.mjs';
 
 // One existing researched account per already-reserved discovery slot.
 // No independent cadence, no new send path, and no override of qualification.
 export async function revalidateBacklog(sql,env,runId,{research,readPage,validate,now=new Date(),settings={}}={}){
- const [row]=await sql`SELECT o.id AS opportunity_id,a.id AS account_id,a.name,a.website,
+ const [row]=await sql`SELECT o.id AS opportunity_id,a.id AS account_id,a.name,a.website,a.segment,a.outreach_campaign,
  c.id AS contact_id,c.email,c.research
  FROM daniel_sales.opportunities o
  JOIN daniel_sales.accounts a ON a.id=o.account_id
  JOIN daniel_sales.contacts c ON c.account_id=a.id
- WHERE (${settings.outreach_scope==='schools_only'}=false OR (a.outreach_campaign='schools-2027' AND lower(btrim(a.segment))='education'))
+ WHERE daniel_sales.campaign_eligible(${settings.outreach_scope ?? 'all'},a.outreach_campaign,a.segment)
+ AND (${settings.outreach_scope!==COMBINED_SCOPE || settings.auto_prospect===true} OR a.outreach_campaign='schools-2027')
  AND o.stage='researched' AND c.research->>'requires_revalidation'='true'
  -- Keep the reviewed recipients and the three role holds out of research.
  AND NOT EXISTS (SELECT 1 FROM daniel_sales.wave1_roster w WHERE w.contact_id=c.id OR w.account_id=a.id)
@@ -27,6 +29,46 @@ export async function revalidateBacklog(sql,env,runId,{research,readPage,validat
  };
  if(!row.website || !/^https:\/\//i.test(row.website))return await fail('Missing usable official HTTPS website','missing_contact_or_website');
  try{
+  if(businessCampaignAccount(row)) {
+   // Never replace an enrolled business inbox with an AI-suggested address.
+   // Reuse the dashboard qualification and recheck both records before writing.
+   const {verifyIntroContact, IntroFailure}=await import('./dashboard-intro.mjs');
+   let verified;
+   try {verified=await verifyIntroContact(sql,env,row.contact_id,{research,readPage});}
+   catch (e) {
+    if(e instanceof IntroFailure && e.status===422) {
+     await audit(sql,'daniel-research','backlog_revalidation_rejected','opportunity',row.opportunity_id,
+       {reason:e.message,category:e.stage,run_id:runId,contact_id:row.contact_id});
+     return {status:'backlog_rejected',category:e.stage,opportunityId:row.opportunity_id};
+    }
+    throw e;
+   }
+   const {row:current,evidence,source}=verified;
+   const saved={...evidence,requires_revalidation:false,revalidation_outcome:'promoted',revalidated_at:now.toISOString()};
+   const [record]=await sql`WITH eligible AS (
+     SELECT c.id,o.id AS oid FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON c.account_id=a.id
+     JOIN daniel_sales.opportunities o ON o.account_id=a.id
+     WHERE c.id=${row.contact_id} AND a.id=${row.account_id} AND o.id=${row.opportunity_id}
+       AND c.xmin::text=${current.contact_version} AND a.xmin::text=${current.account_version}
+       AND c.email=${row.email} AND o.stage='researched' AND a.outreach_campaign='business-2027'
+       AND c.suppressed_at IS NULL AND c.replied_at IS NULL
+       AND NOT EXISTS(SELECT 1 FROM daniel_sales.suppressions WHERE email=lower(c.email))
+       AND NOT EXISTS(SELECT 1 FROM daniel_sales.contacts p WHERE p.account_id=a.id AND (p.replied_at IS NOT NULL OR p.suppressed_at IS NOT NULL))
+       AND NOT EXISTS(SELECT 1 FROM daniel_sales.wave1_roster w WHERE w.account_id=a.id OR w.contact_id=c.id)
+       AND NOT EXISTS(SELECT 1 FROM daniel_sales.approvals ap LEFT JOIN daniel_sales.messages m ON m.id=ap.message_id
+         WHERE ap.decision='pending' AND (ap.opportunity_id=o.id OR m.contact_id=c.id))
+       AND NOT EXISTS(SELECT 1 FROM daniel_sales.messages m WHERE m.contact_id=c.id AND m.status IN ('pending_approval','queued','sending','uncertain','sent','simulated','holiday_scheduled'))
+       FOR UPDATE OF c,a,o
+   ), refreshed AS (
+     UPDATE daniel_sales.contacts c SET research=${JSON.stringify(saved)}::jsonb,verified_source_url=${source}
+     FROM eligible e WHERE c.id=e.id RETURNING e.oid
+   ) UPDATE daniel_sales.opportunities o SET stage='qualified',next_action='Prepare independently reviewed introduction',next_action_at=now()
+     FROM refreshed f WHERE o.id=f.oid RETURNING o.id`;
+   if(!record)return {status:'backlog_retry',reason:'Business changed during verification'};
+   await audit(sql,'daniel-research','backlog_revalidation_promoted','opportunity',row.opportunity_id,
+     {contact_id:row.contact_id,run_id:runId,review_response_id:evidence.reviewer.response_id,no_send_authorized:true});
+   return {status:'backlog_promoted',opportunityId:row.opportunity_id};
+  }
   const domain=s=>new URL(s).hostname.toLowerCase().replace(/^www\./,'');
   const original=domain(row.website);
   const found=await research(env,

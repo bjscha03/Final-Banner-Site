@@ -22,8 +22,17 @@ export function businessInbox(value, website, { allowSchedule = false } = {}) {
 
 // Compare complete address tokens, never substrings or inferred variants.
 export function inboxPublished(text, email) {
-  const tokens = String(text || '').toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9_-])/g);
-  return tokens?.includes(normalizeEmail(email)) === true;
+  const value = String(text || '').toLowerCase();
+  const target = normalizeEmail(email);
+  if (!target) return false;
+  for (let pos = value.indexOf(target); pos >= 0; pos = value.indexOf(target, pos + 1)) {
+    const end = pos + target.length;
+    const longerLocalPart = /[a-z0-9!#$%&*+/=?^_{|}~.@-]/.test(value[pos - 1] || '');
+    const longerDomain = /[a-z0-9_@-]/.test(value[end] || '') ||
+      (value[end] === '.' && /[a-z0-9_*-]/.test(value[end + 1] || ''));
+    if (!longerLocalPart && !longerDomain) return true;
+  }
+  return false;
 }
 
 export function mailtoText(_tag, value) {

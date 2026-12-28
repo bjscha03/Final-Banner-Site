@@ -32,7 +32,7 @@ test('exact publication survives encoded mailto links, entities and case, withou
   for (const html of ['<script>schedule@venue.example.test</script>', '<!-- schedule@venue.example.test -->',
     '<a href="mailto:someone@venue.example.test?cc=schedule@venue.example.test">Email</a>',
     '<a href="mailto:other@venue.example.test,schedule@venue.example.test">Email</a>',
-    'notschedule@venue.example.test', 'schedule@venue.example.test.invalid', 'schedule@venue.example.test2',
+    'notschedule@venue.example.test', 'schedule@venue.example.test.invalid', 'schedule@venue.example.test.bad-2', 'schedule@venue.example.test2',
     'schedule [at] venue.example.test']) {
     assert.equal(inboxPublished(extractPage({url:website,content:html}).text, row.email), false, html);
   }

@@ -1,5 +1,5 @@
 import {holidayOfferValid,holidayCandidate,holidayFinalCheck} from './holiday-2026.mjs';
-import {campaignAllowed} from './schools-policy.mjs';
+import {campaignAllowed,schoolIntroductionsEnabled,introEnabledForAccount} from './schools-policy.mjs';
 import { checkDispatchConversation } from './dispatch-safety.mjs';
 import { renderSalesEmail } from './email-design.mjs';
 import { validTeamOffer } from './team-offer.mjs';
@@ -66,10 +66,13 @@ export async function dispatch(
       FROM daniel_sales.messages m
       WHERE m.status='queued' AND m.due_at<=now() AND m.kind IN ('intro','followup')
         AND NOT ${settings.cold_outreach_paused===true}
-        AND (${settings.outreach_scope==='schools_only'}=false OR EXISTS (
+        AND EXISTS (
           SELECT 1 FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id
-          WHERE c.id=m.contact_id AND a.outreach_campaign='schools-2027' AND lower(btrim(a.segment))='education'
-        ))
+          WHERE c.id=m.contact_id
+            AND daniel_sales.campaign_eligible(${settings.outreach_scope ?? 'all'},a.outreach_campaign,a.segment)
+            AND (m.kind<>'intro' OR ${settings.auto_prospect===true}
+              OR (${schoolIntroductionsEnabled(settings)} AND a.outreach_campaign='schools-2027'))
+        )
     )
     SELECT * FROM candidates
     WHERE (dispatch_policy='owner' AND kind='intro' AND ${settings.wave1_active===true} AND NOT ${gmailTest})
@@ -83,7 +86,7 @@ export async function dispatch(
     const [c] =
       await sql`SELECT c.*,a.segment,a.team_offer,a.outreach_campaign FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id WHERE c.id=${item.contact_id}`;
     if (!c) continue;
-    if(!holidayOwner && !campaignAllowed(settings,c)) {held++;continue;}
+    if(!holidayOwner && (!campaignAllowed(settings,c) || (item.kind==='intro' && !introEnabledForAccount(settings,c)))) {held++;continue;}
     if (item.ai_metadata?.team_offer && (!validTeamOffer(item.ai_metadata.team_offer, env) || item.ai_metadata.team_offer.code !== c.team_offer?.code)) { held++; continue; }
     if (gmailTest && !gmailTestRecipients(env).includes(c.email.toLowerCase())) {
       held++;
@@ -172,12 +175,13 @@ export async function dispatch(
           AND NOT EXISTS (SELECT 1 FROM daniel_sales.suppressions x WHERE x.email IN (lower(c.email),lower(${recipient})))
           AND NOT EXISTS (SELECT 1 FROM daniel_sales.contacts p WHERE p.account_id=c.account_id AND p.replied_at IS NOT NULL)
           AND s.paused=false AND s.cold_outreach_paused=false AND s.auto_reply=false AND s.reply_mode='manual_only'
-          AND (s.outreach_scope<>'schools_only' OR EXISTS (
+          AND EXISTS (
             SELECT 1 FROM daniel_sales.accounts a WHERE a.id=c.account_id
-              AND a.outreach_campaign='schools-2027' AND lower(btrim(a.segment))='education'
-          ))
-          AND ((live.kind='intro' AND (s.auto_prospect=true OR (s.outreach_scope='schools_only' AND s.schools_intro_enabled=true)))
-            OR (live.kind='followup' AND s.auto_followup=true))
+              AND daniel_sales.campaign_eligible(s.outreach_scope,a.outreach_campaign,a.segment)
+              AND ((live.kind='intro' AND (s.auto_prospect OR (s.schools_intro_enabled
+                AND s.outreach_scope IN ('schools_only','schools_and_corporate') AND a.outreach_campaign='schools-2027')))
+                OR (live.kind='followup' AND s.auto_followup))
+          )
           AND CASE WHEN ${ownerReviewed} THEN
               s.wave1_active AND live.kind='intro' AND c.email=${recipient}
               AND live.subject=${m.subject} AND live.body=${m.body}

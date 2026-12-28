@@ -1,3 +1,4 @@
+import {reviewedScopes,schoolIntroductionsEnabled} from './schools-policy.mjs';
 import { businessInbox, inboxPublished, mailtoText } from './inbox-verification.mjs';
 import {revalidateBacklog} from './backlog-revalidation.mjs';
 import { lookup } from 'node:dns/promises';
@@ -114,7 +115,7 @@ export async function reviewedIntroduction(sql,env,contactId,evidence,{gmailTest
  return generated;
 }
 export async function discover(sql,env,settings,{gmailTest=false,now=new Date(),runId, research=modelJSON,readPage=readPublicPage,draft=generateDraft,promoSql}={}) {
-  if(settings.paused || !settings.auto_prospect)return {status:'disabled'};
+  if(settings.paused || !(settings.auto_prospect || schoolIntroductionsEnabled(settings)))return {status:'disabled'};
   if(settings.cold_outreach_paused)return {status:'cold_outreach_paused'};
   if(!gmailTest&&(!easternBusinessDay(now)||reportDue(now)))return {status:'outside_business_hours'};
   const qa=gmailTest?gmailTestRecipients(env,now):[];
@@ -135,7 +136,7 @@ export async function discover(sql,env,settings,{gmailTest=false,now=new Date(),
     // same discovery_runs slot and daily cap, never increasing outreach pace.
     const slotNumber=Number(slot.split(':')[1]);
     const backlogSlot=slotNumber % 4 !== 3;
-    if(!gmailTest && (backlogSlot || settings.outreach_scope==='schools_only')){
+    if(!gmailTest && (backlogSlot || reviewedScopes.includes(settings.outreach_scope))){
       const backlog=await revalidateBacklog(sql,env,run.id,{research,readPage,validate:validateEvidence,now,settings});
       if(backlog){
         await sql`UPDATE daniel_sales.discovery_runs SET status=${backlog.status==='backlog_retry'?'failed':'completed'},
@@ -143,9 +144,9 @@ export async function discover(sql,env,settings,{gmailTest=false,now=new Date(),
         return backlog;
       }
     }
-    if(settings.outreach_scope==='schools_only'){
+    if(reviewedScopes.includes(settings.outreach_scope)){
       await sql`UPDATE daniel_sales.discovery_runs SET status='completed',completed_at=now() WHERE id=${run.id}`;
-      return {status:'no_imported_school_candidates'};
+      return {status:settings.outreach_scope==='schools_only'?'no_imported_school_candidates':'no_imported_campaign_candidates'};
     }
     // Forward-looking discovery only. Never reopen, approve, delete or
     // supersede the existing pending backlog to make throughput look better.
