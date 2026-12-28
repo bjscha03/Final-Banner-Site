@@ -83,8 +83,18 @@ try{
      if(cfg.stage==='intro')assert.ok(!sent.length&&queued.length===1&&queued[0].kind==='intro'&&queued[0].ai_metadata.research_review.approved);
      if(cfg.stage==='followup')assert.ok(sent.length===1&&sent[0].kind==='intro'&&
         ((pending.length===1&&!queued.length)||(queued.length===1&&queued[0].kind==='followup'&&queued[0].ai_metadata.followup_review.approved)));
-     if(cfg.stage==='queue')assert.ok(sent.length===2&&pending.length===1&&!queued.length);
-     if(cfg.stage==='suppressed')assert.ok(sent.length===2&&!pending.length&&!queued.length&&messages.some(m=>m.kind==='followup'&&m.status==='blocked'&&!m.provider_message_id));
+     if(cfg.stage==='queue'){
+       const previous=messages.find(m=>m.id===cfg.rejected);
+       assert.ok(messages.length===3&&previous.status==='draft'&&previous.ai_metadata.followup_review.approved===false&&previous.attempt_count===0);
+       assert.ok(sent.length===2&&pending.length===1&&pending[0].id===cfg.newTask&&!queued.length&&!cfg.testNow);
+       assert.ok(Date.now()-Date.parse(sent.find(m=>m.kind==='followup').sent_at)<3600000);
+     }
+     if(cfg.stage==='suppressed'){
+       assert.ok(sent.length===2&&!pending.length&&!queued.length&&messages.length===4);
+       const blocked=messages.filter(m=>m.kind==='followup'&&m.status==='blocked'&&!m.provider_message_id&&m.attempt_count===0);
+       assert.ok(blocked.length===2&&blocked.some(m=>m.id===cfg.blocked&&m.ai_metadata.followup_review.approved===true));
+       assert.ok(blocked.some(m=>m.id===cfg.rejected&&m.ai_metadata.followup_review.approved===false));
+     }
      for(const m of sent){
        const proof=await api('test/gmail/evidence?id='+m.id);
        assert.ok(proof.id===m.provider_message_id&&proof.headers.To.includes(cfg.address)&&proof.headers.From.includes('info@bannersonthefly.com'));
@@ -132,7 +142,9 @@ try{
        const outgoing=current.messages.filter(m=>m.contact_id===match.id&&m.direction==='outbound');
        const held=outgoing.filter(m=>m.kind==='followup'&&m.status==='queued'&&!m.provider_message_id&&m.attempt_count===0);
        assert.ok(held.length===1&&held[0].ai_metadata.generation_contract===contract&&held[0].ai_metadata.followup_review.approved);
-       assert.ok(outgoing.length===3&&outgoing.filter(m=>m.status==='sent').length===2);
+       assert.ok(outgoing.find(m=>m.id===cfg.rejected).status==='draft');
+       assert.ok(held[0].idempotency_key==='task:'+cfg.newTask&&held[0].approved_by==='daniel-policy');
+       assert.ok(outgoing.length===4&&outgoing.filter(m=>m.status==='sent').length===2);
        after=held[0];
        break;
      }
@@ -169,4 +181,4 @@ try{
  if(cookie)await api('logout',{}).catch(()=>{});
 }
 
-// Controlled stage queue 1798463985875
+// Controlled stage queue 1798464357483
