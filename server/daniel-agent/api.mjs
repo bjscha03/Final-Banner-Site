@@ -5,6 +5,8 @@ import { session, login, cookie } from "./auth.mjs";
 import * as store from "./store.mjs";
 import * as v from "./validation.mjs";
 import { generateDraft } from "./ai.mjs";
+import { testCheckout } from "./gmail-test.mjs";
+import { enqueueIntro, introStatus } from "./intro-jobs.mjs";
 import { enqueueRun } from "./jobs.mjs";
 import { scheduleMeeting, ics } from "./scheduling.mjs";
 import { report } from "./reporting.mjs";
@@ -43,6 +45,7 @@ export async function handler(req, context = {}, deps = {}) {
       return new Response(null,{status:303,headers:{...headers,location:'/daniel'}});
     }
     if(req.method==='GET') {
+      if(path==='/api/daniel/draft/ai/status')return json(await introStatus(sql,url.searchParams.get('id')));
       if(path==='/api/daniel/controls') {
         const [settings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
         const [counts]=await sql`SELECT (SELECT count(*)::int FROM daniel_sales.approvals WHERE decision='pending') AS pending_approvals,(SELECT count(*)::int FROM daniel_sales.messages WHERE direction='outbound' AND kind='reply' AND status IN ('queued','sending','uncertain')) AS reply_outbox`;
@@ -127,6 +130,7 @@ export async function handler(req, context = {}, deps = {}) {
         const kind=input.kind || 'intro';
         if(kind==='reply')v.fail('Prospect replies are manual-only. Brandon or John must reply from info@bannersonthefly.com.',409);
         if(!['intro','followup'].includes(kind))v.fail('Invalid message kind');
+        if(kind==='intro')return json(await enqueueIntro(sql,env,v.uuid(input.contact_id),s.actor,deps.jobFetch),202);
         result=await store.saveDraft(sql,await generateDraft(sql,v.uuid(input.contact_id),kind,env),s.actor);break;
       }
       case '/api/daniel/approval/request': {
@@ -184,6 +188,13 @@ export async function handler(req, context = {}, deps = {}) {
         result=await report(sql);break;
       case '/api/daniel/test/gmail/run':
         if(!gmailTestRecipients(env).length)v.fail('Controlled Gmail testing is disabled or expired',403);
+        try {
+          const checkout=testCheckout(env);
+          const [db]=await checkout`SELECT current_database() AS name, to_regprocedure('issue_outreach_business_code(uuid,uuid,text)') IS NOT NULL AS ready`;
+          if(db?.name!=='daniel_qa_checkout'||!db.ready)throw Error();
+        } catch {
+          v.fail('The isolated test checkout is unavailable. No test was queued.',503);
+        }
         await store.audit(sql,s.actor,'gmail_test_requested','settings',1);
         result=await enqueueRun(sql,env,{gmailTest:true,discover:input.discover===true,sendReport:input.sendReport===true,testNow:input.testNow});break;
       case '/api/daniel/oauth/start':

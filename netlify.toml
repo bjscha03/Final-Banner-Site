@@ -616,7 +616,7 @@
 
 # Preview/branch deploy crawler protection
 [context.deploy-preview]
-  command = "npm run build"
+  command = "node server/daniel-agent/tests/preview-acceptance.mjs && npm run build"
 
 [context.deploy-preview.environment]
   # Reuse the site's existing AI flag name so Lambda-compatible functions do
