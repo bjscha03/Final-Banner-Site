@@ -57,7 +57,38 @@ try{
    await api('controls?qa=verified-'+m.id+'-inbox-'+Number(evidence.labelIds.includes('INBOX')));
    return evidence.headers;
  }
- if(cfg.stage==='proof'){
+ if(cfg.stage==='optout'){
+     assert.ok(d.settings.paused&&!d.settings.auto_followup&&!d.settings.auto_prospect);
+     assert.ok(contacts.length===1&&match.id===cfg.contactId&&match.research.qa===true&&!match.replied_at&&!match.suppressed_at);
+     assert.ok(sent.length===2&&sent.every(m=>m.ai_metadata.gmail_test===true&&m.provider_message_id)&&messages.length===4);
+     assert.ok(queued.length===1&&queued[0].id===cfg.blocked&&!pending.length);
+     const after=queued[0];
+     assert.ok(after.kind==='followup'&&after.attempt_count===0&&!after.provider_message_id&&after.approved_by==='daniel-policy');
+     assert.ok(after.ai_metadata.generation_contract===contract&&after.ai_metadata.followup_review.approved===true);
+     await api('controls?qa=before-optout-'+after.id);
+     phase='unsubscribe-confirmation';
+     const linkHeaders=await verifyMail(sent.find(m=>m.kind==='followup'));
+     assert.ok(linkHeaders['List-Unsubscribe-Post']==='List-Unsubscribe=One-Click');
+     const url=new URL(linkHeaders['List-Unsubscribe'].replace(/^<|>$/g,''));
+     assert.ok(url.origin===origin&&!url.username&&!url.password&&url.pathname==='/api/daniel/unsubscribe');
+     assert.ok(url.searchParams.get('e')===cfg.address&&url.searchParams.get('t'));
+     const confirmation=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)});
+     assert.ok(confirmation.ok&&(await confirmation.text()).includes('Unsubscribe me'));
+     const before=await api('data');
+     assert.ok(!before.contacts.find(c=>c.id===match.id).suppressed_at&&before.messages.find(m=>m.id===after.id).status==='queued');
+     await api('controls?qa=confirmed-queued-'+after.id);
+     phase='unsubscribe-post';
+     const result=await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'List-Unsubscribe=One-Click',redirect:'error',signal:AbortSignal.timeout(20000)});
+     assert.ok(result.ok&&(await result.text()).includes('You are unsubscribed'));
+     const final=await api('data');
+     assert.ok(final.contacts.find(c=>c.id===match.id).suppressed_at);
+     assert.ok(final.messages.find(m=>m.id===after.id).status==='blocked');
+     assert.ok(!final.tasks.some(t=>t.contact_id===match.id&&t.status==='pending'));
+     assert.ok(final.messages.find(m=>m.id===after.id).attempt_count===0);
+     assert.ok(final.opportunities.find(o=>o.account_id===match.account_id).stage==='do_not_contact');
+     assert.ok(final.suppressions.some(s=>s.email===cfg.address&&s.actor==='unsubscribe-link'));
+     await api('controls?qa=after-optout-'+after.id);
+ }else if(cfg.stage==='proof'){
    assert.ok(d.settings.paused&&!d.settings.auto_prospect&&!d.settings.auto_followup&&contacts.length===1&&match.id===cfg.contactId&&match.research.qa===true);
    assert.ok(sent.length>0&&sent.every(m=>m.ai_metadata.gmail_test===true&&m.provider_message_id));
    phase='verify-headers';
@@ -181,4 +212,4 @@ try{
  if(cookie)await api('logout',{}).catch(()=>{});
 }
 
-// Controlled stage queue 1798464357483
+// Controlled stage optout 1798464727810
