@@ -70,10 +70,10 @@ export async function handler(req, context = {}, deps = {}) {
           return json({sender:sender?.sendAsEmail,verificationStatus:sender?.verificationStatus,tokenRefresh:true,
             recipients:permitted,database:db.name,role:db.role});
         }
-        const [m]=await sql`SELECT m.provider_message_id,c.email FROM daniel_sales.messages m JOIN daniel_sales.contacts c ON c.id=m.contact_id WHERE m.ai_metadata->>'gmail_test'='true' AND c.research->>'qa'='true' AND m.id=${v.uuid(url.searchParams.get('id'))}`;
+        const [m]=await sql`SELECT m.provider_message_id,c.email FROM daniel_sales.messages m JOIN daniel_sales.contacts c ON c.id=m.contact_id WHERE m.id=${v.uuid(url.searchParams.get('id'))}`;
         if(!m?.provider_message_id || !permitted.includes(m.email.toLowerCase()))v.fail('Only controlled test-message evidence is available',403);
         const message=await getGmail(token,m.provider_message_id);
-        return json({id:message.id,threadId:message.threadId,labelIds:message.labelIds,headers:Object.fromEntries(['From','To','Subject','Message-ID','In-Reply-To','References','List-Unsubscribe','List-Unsubscribe-Post'].map(k=>[k,header(message,k)]))});
+        return json({id:message.id,threadId:message.threadId,labelIds:message.labelIds,headers:Object.fromEntries(['From','To','Subject','Message-ID','In-Reply-To','References'].map(k=>[k,header(message,k)]))});
       }
       if(path==='/api/daniel/data') {
         const data=await store.data(sql);
