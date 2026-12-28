@@ -62,7 +62,11 @@ export async function handler(req, context = {}, deps = {}) {
         if(!permitted.length)v.fail('Controlled Gmail testing is disabled or expired',403);
         const token=await accessToken(env,sql),aliases=await gmailRequest(token,'/settings/sendAs');
         const sender=aliases.sendAs?.find(x=>x.sendAsEmail===env.DANIEL_SENDER_EMAIL);
-        if(!url.searchParams.has('id'))return json({sender:sender?.sendAsEmail,verificationStatus:sender?.verificationStatus,tokenRefresh:true});
+        if(!url.searchParams.has('id')) {
+          const [db]=await sql`SELECT current_database() AS name,current_user AS role`;
+          return json({sender:sender?.sendAsEmail,verificationStatus:sender?.verificationStatus,tokenRefresh:true,
+            recipients:permitted,database:db.name,role:db.role});
+        }
         const [m]=await sql`SELECT m.provider_message_id,c.email FROM daniel_sales.messages m JOIN daniel_sales.contacts c ON c.id=m.contact_id WHERE m.id=${v.uuid(url.searchParams.get('id'))}`;
         if(!m?.provider_message_id || !permitted.includes(m.email.toLowerCase()))v.fail('Only controlled test-message evidence is available',403);
         const message=await getGmail(token,m.provider_message_id);

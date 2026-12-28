@@ -66,7 +66,7 @@ if($('#content')){
  case 'report':await action('report',{},'Today’s report refreshed');break;
  case 'qa-check':{
   const r=await api('test/gmail/evidence');
-  $('#qa-result').textContent='Gmail sender '+r.sender+' · '+r.verificationStatus+' · token refreshed '+r.tokenRefresh;
+  $('#qa-result').textContent='Gmail sender '+r.sender+' · '+r.verificationStatus+' · token refreshed '+r.tokenRefresh+' · '+r.database+' / '+r.role+' · Test inbox '+r.recipients.join(', ');
   break;
  }
  case 'qa-discover':case 'qa-run':{
