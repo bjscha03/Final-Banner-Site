@@ -128,3 +128,19 @@ test('a count rejection gives the bounded retry actionable feedback without rela
   assert.equal(h.requests.length,2);
   assert.match(JSON.parse(h.requests[1].messages[1].content).independent_review_feedback,/Omit counts/);
 });
+
+test('follow-up uses actual correspondence without importing private notes or model assumptions as scheduled events', async () => {
+  const parent = {direction:'outbound',subject:'Community fundraising',body:'If you hold a fundraiser, the entrance could use a vinyl banner.',
+    thread_key:'thread-qa',rfc_message_id:'<parent@example.test>',ai_metadata:{reason:'assumed upcoming fundraiser'}};
+  const h = harness([{...valid(),classification:'followup'}], {thread:[parent]});
+  const d = await h.run('followup');
+  const request = h.requests[0].messages;
+  assert.match(request[0].content,/earlier suggestions are NOT evidence/);
+  const data = JSON.parse(request[1].content);
+  assert.equal(data.contact.notes,undefined);
+  assert.equal(data.conversation[0].ai_metadata,undefined);
+  assert.equal(data.conversation[0].body,parent.body);
+  assert.equal(d.thread_key,parent.thread_key);
+  assert.equal(d.reply_to_id,parent.rfc_message_id);
+  assert.equal(d.subject,'Re: '+parent.subject);
+});
