@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestDatabase } from './tests/test-database.mjs';
 import { createProspect } from './store.mjs';
-import { checkIntroContact, draftDashboardIntro } from './dashboard-intro.mjs';
+import { checkIntroContact, draftDashboardIntro, verifyIntroContact } from './dashboard-intro.mjs';
 import { introductionEvidenceEligible } from './automation.mjs';
 import { DRAFT_CONTRACT } from './recovery-policy.mjs';
 import { generateDraft } from './ai.mjs';
@@ -179,6 +179,8 @@ test('authenticated unverified Gmail intro returns specific 422 and never queues
   assert.equal(result.status,422);
   assert.match((await result.json()).error,/controlled Gmail test/);
   assert.equal(jobs.length,0);
+  assert.deepEqual(await sql`SELECT metadata_json->>'stage' AS stage FROM daniel_sales.audit_events
+    WHERE event_type='dashboard_intro_failed'`,[{stage:'inbox_role'}]);
   assert.deepEqual(await sql`SELECT id FROM daniel_sales.runs`,[]);
   assert.equal((await post({kind:'reply'})).status,409);
 });
@@ -213,6 +215,11 @@ test('a queue error releases the lock, and a reviewer outage exposes no provider
   await runIntroJob(sql,server,runId,{...opts,research:async()=>{throw Error('private request details')}});
   const failed = await (await status(runId)).json();
   assert.equal(failed.status,'intro_failed');
+  assert.equal(failed.stage,'evidence_extraction');
+  const audit = await sql`SELECT metadata_json FROM daniel_sales.audit_events
+    WHERE event_type='dashboard_intro_failed' ORDER BY id`;
+  assert.deepEqual(audit.map(x=>x.metadata_json.stage),['queue','evidence_extraction']);
+  assert.doesNotMatch(JSON.stringify(audit),/private request details/);
   assert.match(failed.error,/research or review service/);
   assert.doesNotMatch(failed.error,/private/);
   assert.deepEqual(await sql`SELECT id FROM daniel_sales.messages`,[]);
@@ -262,4 +269,55 @@ test('preview resumes one researched but undrafted QA inbox, with no second pros
   assert.deepEqual(await sql`SELECT id FROM daniel_sales.contacts`,[{id:contact_id}]);
   assert.deepEqual(await sql`SELECT status FROM daniel_sales.messages`,[{status:'queued'}]);
   assert.deepEqual(await sql`SELECT decision FROM daniel_sales.approvals`,[{decision:'approved'}]);
+});
+
+test('read-only preflight follows the official FAQ even when search misses the exact business inbox', async t => {
+  const { sql, contact_id, opts } = await setup(t);
+  const faq = website + '/faq';
+  await sql`UPDATE daniel_sales.contacts SET verified_source_url=${website}`;
+  const readPage = async url => ({
+    url, text: url === faq ? email.toUpperCase() : facts.map(f=>f.quote).join(' '),
+    links: [faq,source],
+  });
+  for (const search of [
+    () => { throw Error('private provider error'); },
+    () => ({responseId:'miss',value:{none:true}}),
+    () => ({responseId:'substitute',value:{...company,email:'marketing@garden.example.test'}}),
+  ]) {
+    const research = (...args) => args[3]?.search ? search() : opts.research(...args);
+    const result = await verifyIntroContact(sql,env,contact_id,{research,readPage});
+    assert.equal(result.source,faq);
+    assert.equal(result.evidence.email,email);
+    assert.equal(result.evidence.reviewer.response_id,'qualification-id');
+    assert.equal(result.evidence.research_response_id,undefined);
+  }
+  assert.deepEqual(await sql`SELECT verified_source_url,research FROM daniel_sales.contacts`,
+    [{verified_source_url:website,research:{}}]);
+  assert.deepEqual(await sql`SELECT id FROM daniel_sales.messages`,[]);
+  assert.deepEqual(await sql`SELECT id FROM daniel_sales.approvals`,[]);
+});
+
+test('corporate scheduling inboxes require independent proof of appropriate business use', async t => {
+  const inbox = 'schedule@garden.example.test';
+  const { sql, contact_id, opts, run } = await setup(t,inbox);
+  await sql`UPDATE daniel_sales.accounts SET segment='corporate team',outreach_campaign='business-2027'`;
+  const readPage = async url => ({url,text:'Business and office inquiries: ' + inbox + ' ' + facts.map(f=>f.quote).join(' ')});
+  const research = purpose => async (...args) => {
+    if (args[2].draft) return opts.research(...args);
+    if (args[2].candidate) {
+      assert.match(args[1],/appointment-only/);
+      return {value:{approved:true,business_inquiries:purpose},responseId:'inbox-review'};
+    }
+    return {value:{...company,email:inbox.toUpperCase()},responseId:'fixture-id'};
+  };
+  for (const value of [undefined,false,'true']) {
+    await assert.rejects(verifyIntroContact(sql,env,contact_id,{research:research(value),readPage}),
+      {status:422,stage:'inbox_purpose',message:/booking-only or patient-only/});
+  }
+  assert.deepEqual(await sql`SELECT email,research FROM daniel_sales.contacts`,[{email:inbox,research:{}}]);
+  const result = await run({research:research(true),readPage});
+  assert.equal(result.status,'draft');
+  assert.equal(result.ai_metadata.generation_contract,DRAFT_CONTRACT);
+  assert.equal((await checkIntroContact(sql,contact_id)).needsResearch,false);
+  assert.deepEqual(await sql`SELECT id FROM daniel_sales.approvals`,[]);
 });
