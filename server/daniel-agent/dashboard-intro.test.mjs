@@ -6,6 +6,11 @@ import { checkIntroContact, draftDashboardIntro } from './dashboard-intro.mjs';
 import { introductionEvidenceEligible } from './automation.mjs';
 import { DRAFT_CONTRACT } from './recovery-policy.mjs';
 import { generateDraft } from './ai.mjs';
+import { handler } from './api.mjs';
+import { runIntroJob } from './intro-jobs.mjs';
+import { hash } from './auth.mjs';
+import { testCheckout } from './gmail-test.mjs';
+import { discover } from './discovery.mjs';
 
 const env = { OPENAI_API_KEY: 'offline-test-only' };
 const website = 'https://garden.example.test';
@@ -146,10 +151,6 @@ test('another contact on the same account can stop research before and during re
   assert.deepEqual(await sql`SELECT * FROM daniel_sales.messages`, []);
 });
 
-import { handler } from './api.mjs';
-import { runIntroJob } from './intro-jobs.mjs';
-import { hash } from './auth.mjs';
-import { testCheckout } from './gmail-test.mjs';
 
 async function dashboard(t, inbox) {
   const fixture = await setup(t, inbox);
@@ -183,13 +184,13 @@ test('authenticated unverified Gmail intro returns specific 422 and never queues
 });
 
 test('dashboard jobs use server inputs, run once and only save reviewed drafts, even while paused', async t => {
-  const {post,sql,server,opts,jobs,status,calls} = await dashboard(t);
+  const {post,sql,server,opts,jobs,status,calls,contact_id} = await dashboard(t);
   await sql`UPDATE daniel_sales.settings SET paused=true,auto_prospect=false,auto_followup=false`;
   const result = await post({actor:'fake',discover:true,sendReport:true,gmailTest:true,runId:'ignore'});
   assert.equal(result.status,202);
   const {runId} = await result.json();
   assert.deepEqual(jobs,[{runId,action:'dashboard-intro'}]);
-  assert.equal((await post()).status,409);
+  assert.equal((await post({contact_id:contact_id.toUpperCase()})).status,409);
   assert.equal((await (await status(runId)).json()).status,'intro_queued');
   await runIntroJob(sql,server,runId,opts);
   await runIntroJob(sql,server,runId,opts);
@@ -229,9 +230,8 @@ test('controlled acceptance cannot issue promotions through the live database or
   assert.throws(()=>testCheckout({...cfg,DANIEL_GMAIL_TEST_UNTIL:'2000-01-01'}),/expired/);
 });
 
-import { discover } from './discovery.mjs';
 test('preview resumes one researched but undrafted QA inbox, with no second prospect or approval on replay', async t => {
-  const {sql, contact_id,opts} = await setup(t,'acceptance@example.test');
+  const {sql, contact_id} = await setup(t,'acceptance@example.test');
   const config={...env,CONTEXT:'deploy-preview',DANIEL_GMAIL_TEST_RECIPIENTS:'acceptance@example.test',
     DANIEL_GMAIL_TEST_UNTIL:new Date(Date.now()+3600000).toISOString()};
   const proof={...company,verified:true,qa:true,reviewer:{response_id:'qualified'},research_response_id:'search',

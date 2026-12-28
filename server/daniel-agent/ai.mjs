@@ -4,6 +4,11 @@ import { approvalNeeded } from "./operations.mjs";
 import { replyIntent, withoutSalesClosing } from './conversation-safety.mjs';
 import { hasCompanyLocationCount } from './draft-quality.mjs';
 import { DRAFT_CONTRACT } from './recovery-policy.mjs';
+export function usableIntroFact(fact) {
+  const quote = fact?.quote;
+  return typeof quote === 'string' && quote.trim().length >= 20 &&
+    !hasCompanyLocationCount(quote) && !/\S+@\S+/.test(quote);
+}
 export async function generateDraft(
   sql,
   contactId,
@@ -41,8 +46,7 @@ export async function generateDraft(
   // One source quote is the concrete narrative anchor. Other verified quotes
   // remain available for independent review, never as permission to improvise.
   const anchorQuote=kind==='intro'
-    ? companyEvidence.facts.find(f=>typeof f.quote==='string' && f.quote.trim().length>=20 &&
-        !hasCompanyLocationCount(f.quote) && !/\S+@\S+/.test(f.quote))
+    ? companyEvidence.facts.find(usableIntroFact)
     : null;
   if(kind==='intro' && !anchorQuote)throw Error('Introduction lacks a usable verified operating detail');
   // Outreach offers are issued atomically at queuing, never invented by AI.
