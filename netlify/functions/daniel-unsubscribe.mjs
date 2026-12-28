@@ -13,12 +13,12 @@ function page(title, inner, status = 200) {
     '<body style="font-family:Arial,sans-serif;color:#172d63;max-width:560px;margin:48px auto;padding:0 20px">' +
     '<h1 style="font-size:22px">' + title + '</h1>' + inner +
     '<p style="font-size:12px;color:#64748b;margin-top:32px">Banners On The Fly · PO Box 368, Crestwood, KY 40014</p></body></html>',
-    { status, headers: { 'content-type': 'text/html; charset=utf-8' } },
+    { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
   );
 }
 export default async function (request, context) {
   const env = environment(context);
-  if (env.DANIEL_ALLOWED_HOST && !allowedHost(request, env))
+  if (!allowedHost(request, env))
     return new Response("Not found", { status: 404 });
   const url = new URL(request.url);
   const email = normalizeAddress(url.searchParams.get("e") || "");
@@ -28,7 +28,7 @@ export default async function (request, context) {
   if (request.method === "GET")
     return page("Unsubscribe from Banners On The Fly outreach",
       "<p>Confirm that <strong>" + email.replace(/</g, "&lt;") + "</strong> should stop receiving outreach emails from Banners On The Fly. This is permanent and applies to every campaign.</p>" +
-      '<form method="POST" action="' + url.pathname + url.search + '"><button type="submit" style="background:#172d63;color:#fff;border:0;padding:12px 20px;font-size:15px;cursor:pointer">Unsubscribe me</button></form>');
+      '<form method="POST" action="' + url.pathname + '?e=' + encodeURIComponent(email) + '&amp;t=' + encodeURIComponent(token) + '"><button type="submit" style="background:#172d63;color:#fff;border:0;padding:12px 20px;font-size:15px;cursor:pointer">Unsubscribe me</button></form>');
   if (request.method === "POST") {
     try {
       await suppress(database(env), email, "Unsubscribed via one-click unsubscribe link", "unsubscribe-link");

@@ -24,7 +24,7 @@ const data = {
     liveEmailEnabled: false,
   },
 };
-function mount(signed = true) {
+function mount(signed = true, response = data, handler) {
   const calls = [],
     errors = [];
   const dom = new JSDOM(html(signed), {
@@ -39,10 +39,11 @@ function mount(signed = true) {
       };
       w.fetch = async (url, options) => {
         calls.push({ url, body: options?.body && JSON.parse(options.body) });
+        if (handler && !url.endsWith("/data")) return handler(url, options);
         return {
           ok: true,
           json: async () =>
-            url.endsWith("/data") ? data : { ok: true, id: "test" },
+            url.endsWith("/data") ? response : { ok: true, id: "test" },
         };
       };
       w.addEventListener("error", (e) => errors.push(e.message));
@@ -97,4 +98,46 @@ test("anonymous page has no CRM controls or data", () => {
   assert.equal(doc.querySelector("#content"), null);
   assert.equal(doc.querySelector("nav"), null);
   dom.window.close();
+});
+
+const prospectData = () => ({
+  ...data,
+  accounts:[{id:'account',name:'Garden Club',segment:'events',website:'https://garden.test'}],
+  contacts:[{id:'contact',account_id:'account',name:'Test',email:'qa@example.test'}],
+  opportunities:[{id:'opp',account_id:'account',stage:'researched',next_action:'Review'}],
+});
+test('the dashboard keeps the business inbox explanation visible without offering a shortcut', async () => {
+  const error='Use the controlled Gmail test in a deploy preview.';
+  const {dom,doc,calls,errors}=mount(true,prospectData(),()=>({ok:false,status:422,json:async()=>({error})}));
+  await tick();
+  doc.querySelector('[data-action="open"]').click();
+  doc.querySelector('[data-action="ai-intro"]').click();
+  await tick();
+  assert.equal(doc.querySelector('[role=alert]').textContent,error);
+  assert.deepEqual(calls.filter(c=>c.body),[{url:'/api/daniel/draft/ai',body:{contact_id:'contact',kind:'intro'}}]);
+  assert.deepEqual(errors,[]);
+  dom.window.close();
+});
+test('pending intro status survives a refresh and prevents another click', async () => {
+  const response=prospectData();
+  response.runs=[{status:'intro_running',summary:{contactId:'contact'},started_at:new Date().toISOString()}];
+  const {dom,doc,errors}=mount(true,response);
+  await tick();
+  doc.querySelector('[data-action="open"]').click();
+  assert.match(doc.querySelector('#content').textContent,/Checking official sources/);
+  assert.equal(doc.querySelector('[data-action="ai-intro"]'),null);
+  assert.deepEqual(errors,[]);
+  dom.window.close();
+});
+test('controlled test actions require a non-live, time-limited deploy preview', async () => {
+  for(const [context,enabled,live,shown] of [['production',true,true,false],['production',true,false,false],
+    ['deploy-preview',false,false,false],['deploy-preview',true,false,true]]){
+    const {dom,doc,errors}=mount(true,{...data,config:{...data.config,deploymentContext:context,
+      gmailTestEnabled:enabled,liveEmailEnabled:live}});
+    await tick();
+    doc.querySelector('[data-tab="8"]').click();
+    assert.equal(!!doc.querySelector('[data-action="qa-run"]'),shown);
+    assert.deepEqual(errors,[]);
+    dom.window.close();
+  }
 });

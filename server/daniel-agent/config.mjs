@@ -10,6 +10,7 @@ export function environment(context = globalThis.Netlify?.context) {
     "DANIEL_ALLOWED_HOST",
     "DANIEL_AGENT_MODE",
     "DANIEL_CUTOVER_APPROVED",
+    "DANIEL_GMAIL_TEST_HOST",
     "DANIEL_GMAIL_TEST_RECIPIENTS",
     "DANIEL_GMAIL_TEST_UNTIL",
     "DANIEL_CRON_SECRET",
@@ -31,6 +32,12 @@ export function environment(context = globalThis.Netlify?.context) {
   // CONTEXT is a build variable; Functions expose deployment context on the
   // request runtime. Do not mistake a missing build variable for production.
   env.CONTEXT = context?.deploy?.context || env.CONTEXT;
+  // A temporary acceptance host must not change the production host or
+  // make this private dashboard available across unrelated PR previews.
+  if (env.CONTEXT === "deploy-preview" && gmailTestRecipients(env).length &&
+      /^deploy-preview-[1-9]\d*--bannersonthefly\.netlify\.app$/.test(env.DANIEL_GMAIL_TEST_HOST || "")) {
+    env.DANIEL_ALLOWED_HOST = env.DANIEL_GMAIL_TEST_HOST;
+  }
   return env;
 }
 // Real-provider acceptance tests are separate from production cutover. Only an

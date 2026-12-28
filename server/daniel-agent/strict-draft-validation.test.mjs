@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateDraft } from './ai.mjs';
+import { generateDraft, usableIntroFact } from './ai.mjs';
 
 const contact = {id:'qa-contact',account_id:'qa-account',name:null,company:'Example Event Center',segment:'event venue',notes:'Official evidence: hosts community events.',email:'marketing@example.test',suppressed_at:null,research:{verified:true,company:'Example Event Center',website:'https://example.test',opportunity:'Event entrance banners',reviewer:{response_id:'qa-reviewed'},facts:[{url:'https://example.test/events',quote:'Our event center hosts community gatherings throughout the year.'},{url:'https://example.test/events',quote:'Visitors enter through the main entrance for public events.'}]}};
 const knowledge = {version:'qa-v1',facts:{company:'Banners On The Fly',products:['vinyl banners'],vinyl_banner_production:'24-hour vinyl-banner production'}};
@@ -113,4 +113,34 @@ test('evidence-first intro exposes exact verified quotes and BOF-only metadata k
  assert.deepEqual(input.approved_bof_fact_keys,['company','products','vinyl_banner_production']);
  assert.match(input.draft_metadata_contract.fact_ids,/ONLY keys/);
  assert.match(h.requests[0].messages[0].content,/Company evidence URLs.*NEVER BOF fact_ids/);
+});
+
+test('operating details exclude contact lines and numeric or written location counts', () => {
+  for(const quote of ['Contact us at info@example.test today', 'Our twenty restaurants support our community.',
+    'We operate 243 restaurants across multiple states.', 'Too short'])
+    assert.equal(usableIntroFact({quote}),false);
+  assert.equal(usableIntroFact({quote:'We host community fundraising nights during the season.'}),true);
+});
+test('a count rejection gives the bounded retry actionable feedback without relaxing validation', async () => {
+  const invalid={...valid(),body:'Your 243 restaurants could use banners. Want a mockup?'};
+  const h=harness([invalid,invalid]);
+  await assert.rejects(h.run(),/prohibited company counts/);
+  assert.equal(h.requests.length,2);
+  assert.match(JSON.parse(h.requests[1].messages[1].content).independent_review_feedback,/Omit counts/);
+});
+
+test('follow-up uses actual correspondence without importing private notes or model assumptions as scheduled events', async () => {
+  const parent = {direction:'outbound',subject:'Community fundraising',body:'If you hold a fundraiser, the entrance could use a vinyl banner.',
+    thread_key:'thread-qa',rfc_message_id:'<parent@example.test>',ai_metadata:{reason:'assumed upcoming fundraiser'}};
+  const h = harness([{...valid(),classification:'followup'}], {thread:[parent]});
+  const d = await h.run('followup');
+  const request = h.requests[0].messages;
+  assert.match(request[0].content,/earlier suggestions are NOT evidence/);
+  const data = JSON.parse(request[1].content);
+  assert.equal(data.contact.notes,undefined);
+  assert.equal(data.conversation[0].ai_metadata,undefined);
+  assert.equal(data.conversation[0].body,parent.body);
+  assert.equal(d.thread_key,parent.thread_key);
+  assert.equal(d.reply_to_id,parent.rfc_message_id);
+  assert.equal(d.subject,'Re: '+parent.subject);
 });
