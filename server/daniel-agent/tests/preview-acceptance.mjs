@@ -46,7 +46,23 @@ try{
  const contract='daniel-strict-metadata-20261102';
  phase='fixtures';
  assert.ok(!d.messages.some(m=>['uncertain','sending'].includes(m.status)||m.status==='queued'&&m.contact_id!==match?.id));
- if(cfg.stage==='preflight'||cfg.stage==='paused') {
+ async function verifyMail(m){
+   const evidence=await api('test/gmail/evidence?id='+m.id);
+   assert.ok(evidence.id===m.provider_message_id&&evidence.threadId===m.thread_key&&evidence.headers.To.toLowerCase().includes(cfg.address));
+   assert.ok(evidence.headers.From.includes('info@bannersonthefly.com')&&evidence.headers['Message-ID']===m.rfc_message_id);
+   if(m.kind==='followup') {
+     const first=sent.find(i=>i.kind==='intro');
+     assert.ok(evidence.threadId===first.thread_key&&evidence.headers['In-Reply-To']===first.rfc_message_id);
+   }
+   await api('controls?qa=verified-'+m.id+'-inbox-'+Number(evidence.labelIds.includes('INBOX')));
+   return evidence.headers;
+ }
+ if(cfg.stage==='proof'){
+   assert.ok(d.settings.paused&&!d.settings.auto_prospect&&!d.settings.auto_followup&&contacts.length===1&&match.id===cfg.contactId&&match.research.qa===true);
+   assert.ok(sent.length>0&&sent.every(m=>m.ai_metadata.gmail_test===true&&m.provider_message_id));
+   phase='verify-headers';
+   for(const m of sent)await verifyMail(m);
+ }else if(cfg.stage==='preflight'||cfg.stage==='paused') {
    assert.ok(d.settings.paused&&!d.settings.auto_followup&&!d.settings.auto_prospect&&!contacts.length);
    if(cfg.stage==='paused'){
      phase='paused';
@@ -85,6 +101,25 @@ try{
    }
    const job=await api('test/gmail/run',{discover:['discover','resume'].includes(cfg.stage),...(cfg.testNow?{testNow:cfg.testNow}:{})});
    assert.ok(job.status==='queued'&&job.runId);
+   if(cfg.stage==='followup'){
+     phase='awaiting-sent-followup';
+     let reply;
+     for(let poll=0;poll<72;poll++){
+       await new Promise(r=>setTimeout(r,5000));
+       const current=await api('data');
+       const run=current.runs.find(r=>r.id===job.runId);
+       if(!run||['queued','running'].includes(run.status))continue;
+       assert.ok(run.status==='completed'&&run.summary.gmailTest===true&&run.summary.gmailTestSent===1);
+       const sentNow=current.messages.filter(m=>m.contact_id===match.id&&m.direction==='outbound'&&m.status==='sent');
+       assert.ok(sentNow.length===2);
+       reply=sentNow.find(m=>m.kind==='followup');
+       break;
+     }
+     assert.ok(reply&&reply.ai_metadata.gmail_test===true&&reply.provider_message_id&&reply.ai_metadata.followup_review.approved);
+     phase='verify-reply';
+     const headers=await verifyMail(reply);
+     assert.ok(headers['List-Unsubscribe-Post']==='List-Unsubscribe=One-Click'&&headers['List-Unsubscribe']);
+   }
    if(cfg.stage==='queue'){
      phase='awaiting-qa-followup';
      let after;
@@ -101,15 +136,19 @@ try{
        after=held[0];
        break;
      }
-     assert.ok(after&&cfg.link);
+     assert.ok(after);
+     await api('controls?qa=queued-'+after.id);
      phase='unsubscribe-confirmation';
-     const url=new URL(cfg.link);
+     const linkHeaders=await verifyMail(sent.find(m=>m.kind==='followup'));
+     assert.ok(linkHeaders['List-Unsubscribe-Post']==='List-Unsubscribe=One-Click');
+     const url=new URL(linkHeaders['List-Unsubscribe'].replace(/^<|>$/g,''));
      assert.ok(url.origin===origin&&!url.username&&!url.password&&url.pathname==='/api/daniel/unsubscribe');
      assert.ok(url.searchParams.get('e')===cfg.address&&url.searchParams.get('t'));
      const confirmation=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)});
      assert.ok(confirmation.ok&&(await confirmation.text()).includes('Unsubscribe me'));
      const before=await api('data');
      assert.ok(!before.contacts.find(c=>c.id===match.id).suppressed_at&&before.messages.find(m=>m.id===after.id).status==='queued');
+     await api('controls?qa=confirmed-queued-'+after.id);
      phase='unsubscribe-post';
      const result=await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'List-Unsubscribe=One-Click',redirect:'error',signal:AbortSignal.timeout(20000)});
      assert.ok(result.ok&&(await result.text()).includes('You are unsubscribed'));
@@ -130,4 +169,4 @@ try{
  if(cookie)await api('logout',{}).catch(()=>{});
 }
 
-// Controlled stage intro 1798462807499
+// Controlled stage proof 1798463062082
