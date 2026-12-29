@@ -134,3 +134,17 @@ test('one renderer-owned signature, with no duplicate model closing',()=>{
 test('malformed or multiple From mailboxes are never accepted as one recipient',()=>{
   assert.equal(mailboxAddress('a@buyer.test, b@evil.test'),'');assert.equal(mailboxAddress('Buyer <a@buyer.test>\r\nBcc:other@evil.test'),'');
 });
+
+test('restricted business releases stop even on an automated response without creating a human reply task',async()=>{
+  const f=await fixture();
+  await sql`UPDATE daniel_sales.settings SET paused=true`;
+  try {
+    await sql`UPDATE daniel_sales.settings SET business_release=${JSON.stringify({[f.contact_id]:{intro_id:f.out.id}})}::jsonb`;
+    const msg=inbound(f,{from:`Info <info+noreply@${f.domain}>`,text:'Thank you for emailing. We will respond within 72 hours.'});
+    assert.equal((await ingest(sql,msg)).automatic,true);
+    assert.deepEqual(await sql`SELECT kind,status FROM daniel_sales.tasks WHERE contact_id=${f.contact_id}`,
+      [{kind:'followup',status:'cancelled'}]);
+  } finally {
+    await sql`UPDATE daniel_sales.settings SET business_release=NULL`;
+  }
+});

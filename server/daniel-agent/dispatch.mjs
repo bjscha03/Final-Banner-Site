@@ -1,3 +1,4 @@
+import { releaseMembers, releasedMessage } from './business-release.mjs';
 import {holidayOfferValid,holidayCandidate,holidayFinalCheck} from './holiday-2026.mjs';
 import {campaignAllowed,schoolIntroductionsEnabled,introEnabledForAccount} from './schools-policy.mjs';
 import { checkDispatchConversation } from './dispatch-safety.mjs';
@@ -60,12 +61,14 @@ export async function dispatch(
   // Only the database can identify an exact Wave 1 owner approval. Filter
   // holds before LIMIT so they cannot displace eligible messages. Wave 1
   // has one slot per cycle, even when a final check stops a delivery.
+  const members = await releaseMembers(sql,settings);
   const queued = holidayOwner ? await holidayCandidate(sql,holidayOwner) : await sql`
     WITH candidates AS MATERIALIZED (
       SELECT m.*, daniel_sales.wave1_policy(m.id) AS dispatch_policy
       FROM daniel_sales.messages m
       WHERE m.status='queued' AND m.due_at<=now() AND m.kind IN ('intro','followup')
         AND NOT ${settings.cold_outreach_paused===true}
+        AND (${members===null} OR m.contact_id=ANY(${members?.map(x=>x.id) ?? []}::uuid[]))
         AND EXISTS (
           SELECT 1 FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id
           WHERE c.id=m.contact_id
@@ -80,7 +83,7 @@ export async function dispatch(
           OR ai_metadata->>'generation_contract'=${settings.required_draft_contract || null}))
     ORDER BY due_at,id LIMIT ${settings.wave1_active ? 1 : 25}`;
   for (const item of queued) {
-    if(!sendKindAllowed(settings,item.kind)) {held++;continue;}
+    if(!releasedMessage(members,item) || !sendKindAllowed(settings,item.kind)) {held++;continue;}
     const ownerReviewed = !!holidayOwner || item.dispatch_policy === 'owner';
     if(!ownerReviewed && !recoveryEligibility(item,settings,knowledge).ok) {held++;continue;}
     const [c] =
@@ -161,7 +164,10 @@ export async function dispatch(
       // authorize a prospect reply from Daniel.
       const [freshSettings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
       const currentSettings=freshSettings || {paused:true};
-      const contentAllowed = ownerReviewed || recoveryEligibility(m,currentSettings,knowledge).ok;
+      const currentMembers=await releaseMembers(sql,currentSettings);
+      const contentAllowed = (members===null || currentMembers!==null)
+        && releasedMessage(currentMembers,m,recipient)
+        && (ownerReviewed || recoveryEligibility(m,currentSettings,knowledge).ok);
       // Recheck the policy after the atomic claim. For owner approvals the
       // exact claimed copy and recipient must still match the live review.
       const [valid] = holidayOwner ? await holidayFinalCheck(sql,holidayOwner,m,recipient) : await sql`

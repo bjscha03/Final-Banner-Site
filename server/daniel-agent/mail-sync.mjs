@@ -81,6 +81,12 @@ export async function ingest(sql, message, actor = "gmail-sync") {
   if (automatic) {
     const rows = await insert;
     if (!rows.length) return {duplicate:true};
+    // Restricted releases stop on any reply. Keep automatic acknowledgments
+    // separate from human leads and never create a reply task for them.
+    const [release] = await sql`SELECT 1 FROM daniel_sales.settings s
+      JOIN daniel_sales.contacts p ON p.account_id=${c.account_id}
+      WHERE s.id=1 AND (to_jsonb(s)->'business_release') ? p.id::text LIMIT 1`;
+    if (release) await holdAccountFollowups(sql,c.account_id,'Business release stopped on automatic reply');
     await audit(sql, actor, 'automatic_acknowledgment_received', 'message', id, {sender:email,thread_id:thread});
     return {created:true,automatic:true};
   }
