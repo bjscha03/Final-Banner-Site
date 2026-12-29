@@ -6,6 +6,7 @@ import { createProspect, saveDraft } from '../store.mjs';
 import { DRAFT_CONTRACT, contentHash, followupHash } from '../recovery-policy.mjs';
 import { createTestDatabase, TEST_NOW } from './test-database.mjs';
 import { runWorker, routeApproval } from './outreach-test-dependencies.mjs';
+import { countDueUnsent, runWatchdog } from '../watchdog.mjs';
 
 // In-memory PostgreSQL only. Exercise the queue and claim even when an older
 // worker bypasses application-level candidate filtering.
@@ -159,4 +160,96 @@ test('013 rollout checks the entire reviewed roster atomically and leaves execut
   assert.equal(s.schools_intro_enabled || s.auto_prospect || s.auto_followup || s.auto_reply,false);
   assert.deepEqual(await sql`SELECT status FROM daniel_sales.messages`,[{status:'draft'}]);
   await assert.rejects(install(roster),/Expected paused/);
+});
+
+async function dueCount(sql) {
+  const [settings] = await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
+  return countDueUnsent(sql, settings);
+}
+
+test('watchdog excludes frozen holiday and off-roster work, but still flags the exact overdue released intro', async t => {
+  const {sql, prospect, draft, p, m, activate, queue} = await fixture(t);
+  const school = await draft(await prospect('pending-school', true));
+  const other = await draft(await prospect('other-business'));
+  const duplicate = await draft(p);
+  await sql`INSERT INTO daniel_sales.messages(contact_id,opportunity_id,kind,direction,status,approved_at,due_at,idempotency_key)
+    SELECT ${other.contact_id},${other.opportunity_id},'intro','outbound','holiday_scheduled',now(),now()-interval '2 days','holiday-'||i
+    FROM generate_series(1,35) i`;
+  assert.equal(await dueCount(sql), 35, 'unrestricted holiday monitoring still works');
+  for (const item of [school,other,duplicate]) await queue(item.id);
+  await sql`UPDATE daniel_sales.messages SET due_at=now()-interval '2 hours'`;
+  assert.equal(await dueCount(sql), 38);
+  await activate();
+  await queue(m.id);
+  await sql`UPDATE daniel_sales.messages SET due_at=now()-interval '1 hour' WHERE id=${m.id}`;
+  assert.equal(await dueCount(sql), 0, 'exactly one hour is not overdue');
+  await sql`INSERT INTO daniel_sales.runs(status,completed_at) VALUES('completed',now())`;
+  const env = {CONTEXT:'production',DANIEL_AGENT_MODE:'live',DANIEL_CUTOVER_APPROVED:'true'};
+  const options = {sql,now:new Date(TEST_NOW),accessToken:async()=>{throw Error('No provider in tests');}};
+  assert.deepEqual(await runWatchdog(env,options), {status:'healthy',alerts:[]});
+  await sql`UPDATE daniel_sales.messages SET due_at=now()-interval '61 minutes' WHERE id=${m.id}`;
+  assert.equal(await dueCount(sql), 1);
+  await sql`INSERT INTO daniel_sales.audit_events(entity_type,entity_id,event_type,actor,metadata_json)
+    VALUES ('watchdog','daniel','watchdog_alert','test','{}')`;
+  assert.deepEqual(await runWatchdog(env,options), {status:'already_alerted',
+    alerts:['1 approved message(s) are more than an hour past due and still unsent.']});
+  await sql`UPDATE daniel_sales.settings SET auto_prospect=false,schools_intro_enabled=true`;
+  assert.equal(await dueCount(sql), 0, 'the school switch cannot activate a business intro');
+  assert.deepEqual(await sql`SELECT status,attempt_count FROM daniel_sales.messages WHERE id=${m.id}`,
+    [{status:'queued',attempt_count:0}]);
+  assert.deepEqual(await sql`SELECT * FROM daniel_sales.daily_limits`, []);
+});
+
+test('watchdog reevaluates approval, inbox, content, contact holds and an empty roster', async t => {
+  const {sql,p,m,activate,queue} = await fixture(t);
+  await activate();
+  await queue(m.id);
+  await sql`UPDATE daniel_sales.messages SET due_at=now()-interval '2 hours' WHERE id=${m.id}`;
+  assert.equal(await dueCount(sql), 1);
+  for (const change of [
+    sql`UPDATE daniel_sales.messages SET approved_at=NULL WHERE id=${m.id}`,
+    sql`UPDATE daniel_sales.messages SET provider_message_id='receipt' WHERE id=${m.id}`,
+    sql`UPDATE daniel_sales.messages SET body=body||' changed' WHERE id=${m.id}`,
+    sql`UPDATE daniel_sales.contacts SET email='info@changed.test' WHERE id=${p.contact_id}`,
+    sql`UPDATE daniel_sales.opportunities SET stage='do_not_contact' WHERE id=${p.opportunity_id}`,
+    sql`UPDATE daniel_sales.contacts SET suppressed_at=now() WHERE id=${p.contact_id}`,
+    sql`UPDATE daniel_sales.contacts SET replied_at=now() WHERE id=${p.contact_id}`,
+  ]) {
+    await sql`BEGIN`;
+    try {
+      await change;
+      assert.equal(await dueCount(sql), 0, change.q.text);
+    } finally { await sql`ROLLBACK`; }
+  }
+  await sql`UPDATE daniel_sales.settings SET paused=true`;
+  await sql`UPDATE daniel_sales.settings SET business_release='{}'`;
+  await sql`UPDATE daniel_sales.settings SET paused=false`;
+  assert.equal(await dueCount(sql), 0, 'an empty release is still a restriction');
+});
+
+test('watchdog only counts a reviewed follow-up in the released thread until a reply arrives', async t => {
+  const {sql,p,m,activate,queue,claim,draft} = await fixture(t);
+  await activate();
+  await queue(m.id);
+  await claim(m.id);
+  await sql`UPDATE daniel_sales.messages SET status='sent',thread_key='original',sent_at=now()-interval '1 week',
+    provider_message_id='sent-intro' WHERE id=${m.id}`;
+  await sql`UPDATE daniel_sales.settings SET auto_prospect=false,auto_followup=true`;
+  const follow = await draft(p,'followup');
+  await queue(follow.id);
+  await sql`UPDATE daniel_sales.messages SET due_at=now()-interval '2 hours' WHERE id=${follow.id}`;
+  assert.equal(await dueCount(sql), 1);
+  await sql`UPDATE daniel_sales.settings SET auto_followup=false`;
+  assert.equal(await dueCount(sql), 0);
+  await sql`UPDATE daniel_sales.settings SET auto_followup=true`;
+  await sql`UPDATE daniel_sales.messages SET thread_key='different' WHERE id=${m.id}`;
+  assert.equal(await dueCount(sql), 0, 'valid review but wrong parent thread');
+  await sql`UPDATE daniel_sales.messages SET thread_key='original' WHERE id=${m.id}`;
+  await sql`UPDATE daniel_sales.messages SET body='Edited after review' WHERE id=${follow.id}`;
+  assert.equal(await dueCount(sql), 0);
+  await sql`UPDATE daniel_sales.messages SET body=${follow.body} WHERE id=${follow.id}`;
+  assert.equal(await dueCount(sql), 1);
+  await sql`INSERT INTO daniel_sales.messages(contact_id,kind,direction,status,classification,thread_key,idempotency_key)
+    VALUES (${p.contact_id},'reply','inbound','received','automated','original','watchdog-ack')`;
+  assert.equal(await dueCount(sql), 0);
 });
