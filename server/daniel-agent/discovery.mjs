@@ -42,10 +42,10 @@ export function extractPage(result) {
   const links=[...content.matchAll(/<a[^>]+href=["']([^"']+)["']/gi)].map(m=>{try{return new URL(m[1],result.url).href}catch{return null}}).filter(x=>x&&/^https:/.test(x)&&/contact|about|locations|our-company|faq|frequently-asked/i.test(x));
   return {url:result.url,links:[...new Set(links)].slice(0,20),text:content.replace(/<a\b[^>]*\shref\s*=\s*["']mailto:([^"'?]+)[^"']*["'][^>]*>/gi, mailtoText).replace(/<[^>]+>/g,' ').replace(/&commat;/gi,'@').replace(/&amp;/g,'&').replace(/&nbsp;|&#160;/g,' ').replace(/&rsquo;|&lsquo;/g,"'").replace(/&ndash;/g,'–').replace(/&mdash;/g,'—').replace(/&hellip;/g,'…').replace(/&quot;/g,'"').replace(/&apos;|&#39;/g,"'").replace(/&#(x[0-9a-f]+|[0-9]+);/gi,(_,n)=>String.fromCodePoint(n[0].toLowerCase()==='x'?parseInt(n.slice(1),16):Number(n))).replace(/\s+/g,' ').slice(0,150000)};
 }
-export async function modelJSON(env, instructions, input, {search=false,fetcher=fetch}={}) {
+export async function modelJSON(env, instructions, input, {search=false,fetcher=fetch,format={type:'json_object'}}={}) {
   if(!env.OPENAI_API_KEY)throw Error('Research AI not configured');
   const body={model:search?(env.DANIEL_RESEARCH_MODEL||'gpt-5.4-mini'):(env.DANIEL_REVIEW_MODEL||'gpt-5.4-mini'),instructions,input:JSON.stringify({output_format:"json",data:input}),max_output_tokens:6000};
-  if(search){body.reasoning={effort:'medium'};body.max_tool_calls=5;body.tools=[{type:'web_search'}];body.tool_choice='required';} else {body.reasoning={effort:'medium'};body.text={format:{type:'json_object'}};}
+  if(search){body.reasoning={effort:'medium'};body.max_tool_calls=5;body.tools=[{type:'web_search'}];body.tool_choice='required';} else {body.reasoning={effort:'medium'};body.text={format};}
   const r=await fetcher('https://api.openai.com/v1/responses',{method:'POST',headers:{authorization:'Bearer '+env.OPENAI_API_KEY,'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(search?180000:90000)});
   if(!r.ok){const problem=await r.json().catch(()=>({}));throw Error('Research provider failed ('+r.status+'): '+String(problem.error?.message||problem.error?.code||'Unknown error').replace(/sk-[A-Za-z0-9_-]+/g,'[redacted]').slice(0,300));}
   const j=await r.json();
@@ -61,21 +61,63 @@ export async function modelJSON(env, instructions, input, {search=false,fetcher=
   }
   return {value,responseId:j.id,model:j.model};
 }
-export function validateEvidence(candidate,pages,options={}) {
-  const host=new URL(candidate.website).hostname.replace(/^www\./,'');
-  const email=businessInbox(candidate.email,candidate.website,options);
-  if(!email)throw Error('No suitable published business inbox');
-  if(!candidate.company || !/\b(banners?|signage|signs?|displays?)\b/i.test(candidate.opportunity||'') || candidate.recurring_buyer!==true)throw Error('Incomplete recurring-buyer qualification');
-  if(/printer|printing|sign shop|signage supplier|print broker/i.test(candidate.segment||''))throw Error('Supplier excluded');
-  for(const p of pages){if(new URL(p.url).hostname.replace(/^www\./,'')!==host)throw Error('Evidence is not on official domain');}
-  if(!pages.some(p=>(p.url===candidate.contact_url||p.requestedUrl===candidate.contact_url)&&inboxPublished(p.text,email)))throw Error('Email not found on fetched official contact page');
-  if(!Array.isArray(candidate.facts)||candidate.facts.length<2)throw Error('Insufficient company evidence');
-  for(const fact of candidate.facts){
-    fact.quote=String(fact.quote||'').trim().replace(/^["“]|["”]$/g,'');
-    const page=pages.find(p=>p.requestedUrl===fact.url||p.url===fact.url);
-    if(!page||norm(fact.quote).length<12||!norm(page.text).includes(norm(fact.quote)))throw Error('Company fact is not supported by fetched evidence');
+// Only these static descriptions and a numeric fact position can reach the
+// dashboard or audit log. Never interpolate page text, model output or URLs.
+export class EvidenceError extends Error {
+  constructor(code, message) {
+    super(`[${code}] ${message}`);
+    this.code = code;
   }
-  return {verified:true,verified_at:new Date().toISOString(),company:candidate.company,email,website:candidate.website,opportunity:candidate.opportunity,recurring_buyer:true,facts:candidate.facts,pages:pages.map(p=>({url:p.url,sha256:createHash('sha256').update(p.text).digest('hex')}))};
+}
+function rejectEvidence(code, message) { throw new EvidenceError(code, message); }
+
+export function validateEvidence(candidate, pages, options = {}) {
+  const host = new URL(candidate.website).hostname.replace(/^www\./, '');
+  const email = businessInbox(candidate.email, candidate.website, options);
+  if (!email) rejectEvidence('inbox_role', 'No suitable published business inbox.');
+  if (typeof candidate.company !== 'string' || !candidate.company.trim())
+    rejectEvidence('company_missing', 'The extraction did not identify the company.');
+  if (typeof candidate.recurring_buyer !== 'boolean')
+    rejectEvidence('recurring_buyer_type', 'The extraction did not return a Boolean for recurring_buyer.');
+  if (!candidate.recurring_buyer)
+    rejectEvidence('not_recurring', 'The pages did not establish a recurring or multi-location end buyer.');
+  if (typeof candidate.opportunity !== 'string' || !/\b(banners?|signage|signs?|displays?)\b/i.test(candidate.opportunity))
+    rejectEvidence('signage_opportunity', 'No specific potential banner, sign or display use was identified.');
+  if (/printer|printing|sign shop|signage supplier|print broker/i.test(candidate.segment || ''))
+    rejectEvidence('supplier', 'Suppliers cannot receive an introduction.');
+  for (const p of pages) {
+    if (new URL(p.url).hostname.replace(/^www\./, '') !== host)
+      rejectEvidence('source_domain', 'A fetched source is outside the official domain.');
+  }
+  if (!pages.some(p => (p.url === candidate.contact_url || p.requestedUrl === candidate.contact_url) && inboxPublished(p.text, email)))
+    rejectEvidence('inbox_publication', 'The exact address is missing from the fetched contact page.');
+  if (!Array.isArray(candidate.facts) || candidate.facts.length < 2)
+    rejectEvidence('fact_count', 'At least two official quotes are required.');
+
+  const facts = candidate.facts.map((fact, i) => {
+    const label = `Fact ${i + 1}`;
+    if (typeof fact?.quote !== 'string')
+      rejectEvidence('quote_type', label + ' is missing a text quote.');
+    const quote = fact.quote.trim().replace(/^["“]|["”]$/g, '');
+    const literal = norm(quote);
+    if (literal.length < 12)
+      rejectEvidence('quote_short', label + ' has fewer than 12 characters.');
+    // Dashboard extraction supplies quotes only. Bind each to the exact
+    // fetched source that contains it. Existing callers with an explicit
+    // citation must still substantiate it on that page, never a different one.
+    const locate = options.locateQuotes && !Object.hasOwn(fact, 'url');
+    const sources = locate ? pages : pages.filter(p => p.url === fact.url || p.requestedUrl === fact.url);
+    if (!sources.length)
+      rejectEvidence('source_not_fetched', label + ' cites a page that was not fetched.');
+    const source = sources.find(p => norm(p.text).includes(literal));
+    if (!source) {
+      if (!locate && pages.some(p => norm(p.text).includes(literal)))
+        rejectEvidence('quote_wrong_page', label + ' appears on another official page but not its cited page.');
+      rejectEvidence('quote_not_found', label + ' is not a verbatim passage on the official pages.');
+    }
+    return { url: locate ? source.url : fact.url, quote };
+  });
+  return {verified:true,verified_at:new Date().toISOString(),company:candidate.company,email,website:candidate.website,opportunity:candidate.opportunity,recurring_buyer:true,facts,pages:pages.map(p=>({url:p.url,sha256:createHash('sha256').update(p.text).digest('hex')}))};
 }
 // Fast, fail-closed template check BEFORE expensive independent review.
 // The independent reviewer still decides every candidate that passes this check.
