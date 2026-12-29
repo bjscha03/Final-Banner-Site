@@ -1,3 +1,4 @@
+import { releaseMembers, releasedMessage } from './business-release.mjs';
 import {contactCampaign,campaignAllowed,introEnabledForAccount,schoolIntroductionsEnabled} from './schools-policy.mjs';
 import { approvedOfferText } from './team-offer.mjs';
 import { routinePolicyText } from './policy.mjs';
@@ -48,6 +49,7 @@ export async function routeApproval(sql,message,settings,env=process.env,{follow
  // Existing legacy records are not opened, rewritten, approved or deleted.
  if(settings.required_draft_contract && (settings.required_draft_contract!==DRAFT_CONTRACT || message.ai_metadata?.generation_contract!==DRAFT_CONTRACT))return {status:'legacy_hold'};
  if(settings.cold_outreach_paused)return {status:'cold_outreach_hold'};
+ if(!releasedMessage(await releaseMembers(sql,settings),message))return {status:'business_release_hold'};
  if(!automationEnabled({...settings,paused:false},message.kind) ||
    (message.kind==='intro' && !introEnabledForAccount(settings,account)))return {status:'automation_disabled'};
  const [knowledge]=await sql`SELECT * FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1`;
@@ -109,15 +111,18 @@ export async function routeApproval(sql,message,settings,env=process.env,{follow
 
 export async function retryBusinessOfferDrafts(sql,settings,env,options={}) {
  if(options.gmailTest || settings.paused || settings.cold_outreach_paused)return {retried:0};
+ const members=await releaseMembers(sql,settings);
  const drafts=await sql`SELECT m.* FROM daniel_sales.messages m
    JOIN daniel_sales.contacts c ON c.id=m.contact_id JOIN daniel_sales.accounts a ON a.id=c.account_id
    WHERE m.status='draft' AND m.ai_metadata->>'outreach_offer_retry'='true'
+     AND (${members===null} OR m.contact_id=ANY(${members?.map(x=>x.id) ?? []}::uuid[]))
      AND daniel_sales.campaign_eligible(${settings.outreach_scope ?? 'all'},a.outreach_campaign,a.segment)
      AND ((m.kind='intro' AND (${settings.auto_prospect===true} OR
           (${schoolIntroductionsEnabled(settings)} AND a.outreach_campaign='schools-2027')))
           OR (m.kind='followup' AND ${settings.auto_followup===true}))
    ORDER BY m.updated_at,m.id LIMIT 10`;
  for(const message of drafts) {
+  if(!releasedMessage(members,message))continue;
   try {
    const outcome=await routeApproval(sql,message,settings,env,options);
    if(outcome.status!=='approved' && outcome.retryable!==true) {

@@ -25,7 +25,14 @@ const headers = {
   "content-security-policy": `default-src 'self'; script-src 'sha256-${scriptHash}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
   "x-robots-tag": "noindex, nofollow",
 };
-const json = (data, status = 200, extra = {}) => Response.json(data, {status,headers:{...headers,...extra}});
+const json = (data, status = 200, extra = {}) => {
+  // Expose the scope and count through controls, never the release roster.
+  if (data?.settings) {
+    const {business_release, ...settings} = data.settings;
+    data = {...data, settings};
+  }
+  return Response.json(data, {status,headers:{...headers,...extra}});
+};
 export async function handler(req, context = {}, deps = {}) {
   const env=deps.env || environment(context);
   if(!allowedHost(req,env))return json({error:'Not found'},404);

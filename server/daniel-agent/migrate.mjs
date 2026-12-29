@@ -5,6 +5,7 @@ export const MIGRATION_FILES = Object.freeze([
   "004_reply_safety.sql", "005_team_offer.sql", "006_isolated_recovery.sql",
   "007_prospecting_only_ramp.sql", "008_schools_campaign.sql", "009_wave1_owner_review.sql",
   "010_demand_calendar.sql", "011_runtime_grants.sql", "012_schools_and_corporate.sql",
+  "013_business_release.sql",
 ]);
 export function statements(source) {
   const out = [];

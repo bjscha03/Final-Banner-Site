@@ -1,3 +1,4 @@
+import { releaseMembers } from './business-release.mjs';
 import {schoolIntroductionsEnabled,contactCampaignAllowed} from './schools-policy.mjs';
 import {replenishQualifiedIntroductions} from './qualified-intro-supply.mjs';
 import {discover} from './discovery.mjs';
@@ -38,6 +39,9 @@ export async function runWorker(env=process.env,options={}){
   // Only the production worker holding the lease may consume the
   // explicit one-time arm. PostgreSQL checks its own clock and the full roster.
   const liveCycle=summary.mode==='live' && !options.gmailTest && env.DANIEL_LOCAL_DEV!=='true';
+  if(initialSettings?.business_release!=null && (options.gmailTest || initialSettings.wave1_active || initialSettings.wave2_active || initialSettings.wave1_armed_at || initialSettings.wave2_armed_at)){
+   summary.status='configuration_hold';return summary;
+  }
   if(initialSettings?.paused && initialSettings.wave1_armed_at && liveCycle){
    const [launch]=await sql`SELECT daniel_sales.start_wave1() AS started`;
    [initialSettings]=await sql`SELECT * FROM daniel_sales.settings WHERE id=1`;
@@ -52,7 +56,7 @@ export async function runWorker(env=process.env,options={}){
   }
   // An opt-in, separately armed window can run only after Indiana has
   // finished. Never enter normal prospecting or test mode during this run.
-  if(initialSettings?.wave2_active===false && !initialSettings.wave2_armed_at &&
+  if(initialSettings?.business_release==null && initialSettings?.wave2_active===false && !initialSettings.wave2_armed_at &&
      !initialSettings.wave1_active && !initialSettings.wave1_armed_at){
    const [installed]=await sql`SELECT to_regprocedure('daniel_sales.holiday_2026_open(text)') IS NOT NULL AS ok`;
    if(installed?.ok){
@@ -129,7 +133,11 @@ export async function runWorker(env=process.env,options={}){
   }
   // No production or controlled-test option authorizes prospect replies.
   const effectiveSettings={...freshSettings,auto_reply:false,auto_prospect:options.gmailTest?options.discover===true:freshSettings.auto_prospect};
-  const canResearch=effectiveSettings.auto_prospect || schoolIntroductionsEnabled(effectiveSettings);
+  // A restricted release has its own reviewed introductions. Never refill
+  // from the backlog or run discovery for other accounts during this release.
+  const members=await releaseMembers(sql,effectiveSettings);
+  const canResearch=members===null && (effectiveSettings.auto_prospect || schoolIntroductionsEnabled(effectiveSettings));
+  const followupIds=members?.filter(row=>row.status==='sent' && row.thread_key).map(row=>row.id) ?? [];
   summary.reconciliation=await reconcile(sql,env,token);
   if(!options.gmailTest) {
    try {summary.businessOfferRetries=await retryBusinessOfferDrafts(sql,effectiveSettings,env,{promoSql:options.promoSql});}
@@ -139,6 +147,7 @@ export async function runWorker(env=process.env,options={}){
   const tasks=options.gmailTest
    ? await sql`SELECT t.* FROM daniel_sales.tasks t JOIN daniel_sales.contacts c ON c.id=t.contact_id WHERE t.status='pending' AND t.due_at<=now() AND t.kind='followup' AND lower(c.email)=ANY(${testRecipients}::text[]) AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true} ORDER BY t.due_at LIMIT 3`
    : await sql`SELECT * FROM daniel_sales.tasks WHERE status='pending' AND due_at<=now() AND kind='followup'
+       AND (${members===null} OR contact_id=ANY(${followupIds}::uuid[]))
        AND ${effectiveSettings.auto_followup===true} AND NOT ${effectiveSettings.cold_outreach_paused===true}
        AND EXISTS (SELECT 1 FROM daniel_sales.contacts c JOIN daniel_sales.accounts a ON a.id=c.account_id
          WHERE c.id=tasks.contact_id AND daniel_sales.campaign_eligible(${effectiveSettings.outreach_scope ?? 'all'},a.outreach_campaign,a.segment))
