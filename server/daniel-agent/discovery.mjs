@@ -105,7 +105,9 @@ export function validateEvidence(candidate, pages, options = {}) {
     // Dashboard extraction supplies quotes only. Bind each to the exact
     // fetched source that contains it. Existing callers with an explicit
     // citation must still substantiate it on that page, never a different one.
-    const locate = options.locateQuotes && !Object.hasOwn(fact, 'url');
+    const locate = options.locateQuotes === true && !Object.hasOwn(fact, 'url');
+    if (!locate && (typeof fact.url !== 'string' || !fact.url))
+      rejectEvidence('source_missing', label + ' has no source URL.');
     const sources = locate ? pages : pages.filter(p => p.url === fact.url || p.requestedUrl === fact.url);
     if (!sources.length)
       rejectEvidence('source_not_fetched', label + ' cites a page that was not fetched.');

@@ -208,6 +208,27 @@ test('dashboard jobs use server inputs, run once and only save reviewed drafts, 
     [{paused:true,auto_prospect:false,auto_reply:false,auto_followup:false}]);
 });
 
+test('draft status and audit identify a failed quote without exposing source text', async t => {
+  const { post, sql, server, opts, status } = await dashboard(t);
+  const { runId } = await (await post()).json();
+  const research = async (...args) => {
+    const result = await opts.research(...args);
+    if (args[2].pages && !args[2].candidate)
+      result.value = { ...company, facts: [facts[0], {quote:'Unsupported private model text.'}] };
+    return result;
+  };
+  await runIntroJob(sql, server, runId, { ...opts, research });
+  const failed = await (await status(runId)).json();
+  assert.equal(failed.status, 'intro_failed');
+  assert.equal(failed.stage, 'evidence_extraction');
+  assert.match(failed.error, /\[quote_not_found\] Fact 2\b/);
+  assert.doesNotMatch(failed.error, /private model text/);
+  const [audit] = await sql`SELECT metadata_json FROM daniel_sales.audit_events
+    WHERE event_type='dashboard_intro_failed' AND entity_id=${runId}`;
+  assert.equal(audit.metadata_json.error, failed.error);
+  assert.deepEqual(await sql`SELECT id FROM daniel_sales.messages`, []);
+});
+
 test('a queue error releases the lock, and a reviewer outage exposes no provider data', async t => {
   const {post,sql,server,opts,status} = await dashboard(t);
   assert.equal((await post({},async()=>new Response(null,{status:502}))).status,503);

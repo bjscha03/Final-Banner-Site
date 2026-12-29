@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyIntroContact } from '../dashboard-intro.mjs';
+import { modelJSON, validateEvidence } from '../discovery.mjs';
 
 const website = 'https://gardens.example.test/';
 const faq = website + 'faq';
@@ -85,4 +86,19 @@ test('an explicit wrong citation cannot borrow the literal quote from another pa
   const { seen, run } = fixture({ facts: [{ quote: tours, url: website }, { quote: entrance, url: website }] });
   await assert.rejects(run(), { status: 422, stage: 'evidence_extraction', message: /\[quote_wrong_page\] Fact 2\b/ });
   assert.equal(seen.review, undefined);
+});
+
+test('only the dashboard quote extractor can omit URLs, and its schema reaches the provider intact', async () => {
+  const { run, seen } = fixture();
+  await run();
+  assert.throws(() => validateEvidence({ ...seen.review, facts: [{quote:tours}, {quote:entrance}] }, pages),
+    {code:'source_missing'});
+  const fetcher = async (_url, options) => {
+    assert.deepEqual(JSON.parse(options.body).text.format, seen.format);
+    return Response.json({id:'fixture', output:[{type:'message', content:[
+      {type:'output_text', text:JSON.stringify({recurring_buyer:false})},
+    ]}]});
+  };
+  const result = await modelJSON({OPENAI_API_KEY:'fixture'}, 'Extract facts', {}, {format:seen.format, fetcher});
+  assert.equal(result.value.recurring_buyer, false);
 });
