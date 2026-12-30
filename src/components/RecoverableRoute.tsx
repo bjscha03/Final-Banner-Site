@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import Layout from '@/components/Layout';
 import { attemptChunkRecovery, isChunkLoadFailure, refreshFailedChunkAssets, reloadLatestVersion } from '@/lib/chunkRecovery';
 import { isRecoverableRouteFailure, loadRouteWithRecovery } from '@/lib/routeImportRecovery';
+import { traceRoute } from '@/lib/assetTrace';
 import { recordIssueAction, reportPageIssue } from '@/lib/siteIssueReporter';
 
 type RouteModule = { default: ComponentType };
@@ -20,17 +21,20 @@ export function recoverableRoute(load: () => Promise<RouteModule>, view: RouteVi
       let ready = false;
       const initialUrl = window.location.href;
       let assetsRestored = false;
-      const refreshHome = async (signal: AbortSignal) => {
-        assetsRestored = await refreshFailedChunkAssets(window, signal);
+      const refreshHome = async (signal: AbortSignal, attempt: number) => {
+        assetsRestored = await refreshFailedChunkAssets(window, signal, attempt);
       };
       setState({ attempt: 0 });
       // A deadline stops our wait, not the browser's native import. Observe
       // each original promise so a slow successful download can still open
       // the designer, even after the timeout/retry UI has appeared.
+      let attempts = 0;
       const trackedLoad = async () => {
+        const attempt = ++attempts;
         const module = await load();
         if (!controller.signal.aborted && !ready) {
           ready = true;
+          traceRoute(attempt, 'ready');
           recordIssueAction('route_import_ready');
           setState({ page: module.default, attempt: 0 });
           // Cancel remaining retry timers/refreshes, not the loaded module.

@@ -1,4 +1,6 @@
 import { handleChunkFailureLocally, isChunkLoadFailure, refreshFailedChunkAssets } from './chunkRecovery';
+import { prepareRouteAssets } from './coldRouteAssets';
+import { traceRoute } from './assetTrace';
 import { recoverChangedRelease } from './assetRelease';
 
 export const ROUTE_IMPORT_ATTEMPTS = 3;
@@ -51,25 +53,34 @@ export async function loadRouteWithRecovery<T>(
   load: () => Promise<T>,
   signal: AbortSignal,
   onAttempt: (attempt: number) => void = () => {},
-  refresh: (signal: AbortSignal) => Promise<void | boolean> = signal => refreshFailedChunkAssets(window, signal),
+  refresh: (signal: AbortSignal, attempt: number) => Promise<void | boolean> =
+    (signal, attempt) => refreshFailedChunkAssets(window, signal, attempt),
 ): Promise<T> {
   const routeUrl = typeof window === 'undefined' ? undefined : window.location.href;
   // The worker can retry a transient fetch only before import() sees it.
   // The head script bounds this shared wait even if registration stalls.
   if (typeof window !== 'undefined' && window.__botfAssetRetryReady) await window.__botfAssetRetryReady;
+  if (signal.aborted) throw aborted();
+  const preparing = prepareRouteAssets();
+  if (preparing) await preparing;
   for (let attempt = 0; attempt < ROUTE_IMPORT_ATTEMPTS; attempt++) {
     if (signal.aborted) throw aborted();
+    traceRoute(attempt + 1, 'started');
     onAttempt(attempt);
     try {
       // Attach the handler to the actual import as well as the timeout race.
       // A late rejection after timeout/unmount must not trigger a global reload.
-      const work = Promise.resolve().then(load).catch(error => {
+      const work = Promise.resolve().then(load).then(result => {
+        if (!signal.aborted) traceRoute(attempt + 1, 'ready');
+        return result;
+      }).catch(error => {
         if (isChunkLoadFailure(error)) handleChunkFailureLocally(error);
         throw error;
       });
       return await bounded(work, ROUTE_IMPORT_TIMEOUT_MS, signal, attempt);
     } catch (error) {
-      if (signal.aborted) throw aborted();
+      if (signal.aborted) { traceRoute(attempt + 1, 'aborted'); throw aborted(); }
+      traceRoute(attempt + 1, error instanceof RouteImportTimeout ? 'timeout' : 'failed');
       if (!isRecoverableRouteFailure(error)) throw error;
       if (attempt === ROUTE_IMPORT_ATTEMPTS - 1) {
         // A late *pending* import can still succeed. Only a rejected module
@@ -80,7 +91,7 @@ export async function loadRouteWithRecovery<T>(
       // A short backoff avoids hammering a weak connection. Refresh only
       // observed build assets before importing again (no blob/eval rewriting).
       await bounded(new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1))), 2000, signal, attempt, 'retry_backoff');
-      await refresh(signal);
+      await refresh(signal, attempt + 1);
     }
   }
   throw new Error('Unreachable route import state');

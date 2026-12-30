@@ -7,6 +7,58 @@ const transientStatuses = new Set([500, 502, 503, 504]);
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
+// This identifies the running worker, which may predate the current document.
+const workerVersion = 'asset-retry-v3';
+self.addEventListener('message', event => {
+  if (event.data?.type !== 'bof-asset-worker-probe' || event.source?.type !== 'window') return;
+  try { event.source.postMessage({ type: 'bof-asset-worker-ready', version: workerVersion }); }
+  catch { /* The requesting window may already be gone. */ }
+});
+
+// Keep concurrent downloads separate without retaining requests or responses.
+// Only the existing body reader can report bytes. A streamed 200, including a
+// retry, is evidence of headers alone, never a verified successful import.
+const requestAttempts = new WeakMap();
+const bodyAttempts = new WeakMap();
+function fetchAsset(request, ...options) {
+  const attempts = requestAttempts.get(request);
+  if (!attempts) return fetch(request, ...options);
+  const attempt = { stage: 'network', status: 0, bytes: null };
+  attempts.push(attempt);
+  return fetch(request, ...options).then(response => {
+    attempt.status = response.status;
+    attempt.stage = 'headers';
+    bodyAttempts.set(response, attempt);
+    return response;
+  });
+}
+
+function observedLoader(event, url) {
+  if (!event.clientId || !event.waitUntil || event.request.destination !== 'script' ||
+      !url.pathname.endsWith('.js') || url.pathname.length > 151 || url.host.length > 160 ||
+      url.username || url.password || url.hash || event.request.headers.has('Authorization') ||
+      /\.\.|(?:^|[-./])(?:sk|pk|pi|cs|seti|pm)_|password|authorization|secret/i.test(url.pathname)) return loadAsset;
+  return (...args) => {
+    const attempts = [];
+    requestAttempts.set(event.request, attempts);
+    const result = loadAsset(...args);
+    const notify = async error => {
+      if (event.request.signal.aborted || error?.name === 'AbortError') {
+        attempts[attempts.length - 1].stage = 'abort';
+      }
+      const client = await self.clients.get(event.clientId);
+      if (client?.type === 'window') client.postMessage({
+        type: 'bof-asset-attempts', version: workerVersion, host: url.host, path: url.pathname, attempts,
+      });
+    };
+    // Extend only the notification's lifetime, never delay or replace the
+    // response returned by respondWith, even if the window has navigated.
+    try { event.waitUntil(result.then(() => notify(), notify).catch(() => {})); }
+    catch { /* A closing worker must still return the original promise. */ }
+    return result;
+  };
+}
+
 // fetch() resolves at the headers. If the body breaks later, the browser
 // can cache a rejected import for the rest of the document's lifetime.
 // Keep the original Response (including its URL for relative imports).
@@ -19,20 +71,27 @@ async function checkArticleBody(response, clientId, requestUrl) {
   if (!client || !/^\/blog\/[^/]+\/?$/.test(new URL(client.url).pathname)) return;
 
   // Bound the queued bytes even for compressed or unknown-length responses.
+  const attempt = bodyAttempts.get(response);
+  if (attempt) { attempt.stage = 'body'; attempt.bytes = 0; }
   const reader = response.clone().body.getReader();
   let bytes = 0;
   while (bytes < limit) {
     const { done, value } = await reader.read();
-    if (done) return;
+    if (done) {
+      if (attempt) attempt.stage = 'complete';
+      return;
+    }
     bytes += value.byteLength;
+    if (attempt) attempt.bytes = bytes;
   }
+  if (attempt) attempt.stage = 'limit';
   // Cancelling a tee branch can wait for the original to finish reading.
   void reader.cancel().catch(() => {});
 }
 
 async function loadAsset(request, clientId) {
   try {
-    const response = await fetch(request);
+    const response = await fetchAsset(request);
     if (request.signal.aborted || response.headers.has('Retry-After')) return response;
     if (!transientStatuses.has(response.status)) {
       if (clientId && response.status === 200 && response.body) await checkArticleBody(response, clientId, request.url);
@@ -47,13 +106,13 @@ async function loadAsset(request, clientId) {
     const origin = new URL(request.url).origin;
     if (error?.name === 'TypeError' && origin !== self.location.origin && deployOrigin.test(origin) &&
         request.mode === 'cors' && request.credentials !== 'include' && !request.headers.has('Authorization')) {
-      return fetch(request, { cache: 'reload', headers: {} });
+      return fetchAsset(request, { cache: 'reload', headers: {} });
     }
   }
 
   // Keep the exact URL (including its deploy), credentials, integrity and
   // cancellation signal. Reload bypasses cached failures and can warm a hit.
-  return fetch(request, { cache: 'reload' });
+  return fetchAsset(request, { cache: 'reload' });
 }
 
 self.addEventListener('fetch', event => {
@@ -62,6 +121,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (url.search || !hashedAsset.test(url.pathname)) return;
   if (url.origin !== self.location.origin && !deployOrigin.test(url.origin)) return;
+  const loadAsset = observedLoader(event, url);
   if (request.headers.has('Range')) return;
   const articleModule = request.destination === 'script' && request.mode === 'cors' &&
     request.credentials !== 'include' && !request.headers.has('Authorization') &&

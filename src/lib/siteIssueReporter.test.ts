@@ -298,3 +298,95 @@ it('reports route timeout stage, budget, attempt and actual handled recovery', a
   expect(sent.details.durationMs).toBeGreaterThanOrEqual(0);
   expect(sent.kind).toBe('page_error');
 });
+
+describe('correlated route outcomes', () => {
+  const source = '/assets/BlogPostPage-CHuLe73V.js';
+  const sent = () => vi.mocked(fetch).mock.calls.map(call => JSON.parse(call[1]!.body as string));
+  async function setup() {
+    window.history.replaceState({}, '', '/blog/how-to-clean-vinyl-banner?token=secret');
+    const reporter = await import('./siteIssueReporter');
+    const trace = await import('./assetTrace');
+    trace.beginAssetTrace();
+    trace.traceRoute(1, 'failed');
+    trace.traceRequest(source + '?token=secret', 'resource', 1, 'error');
+    return { ...reporter, ...trace };
+  }
+
+  it.each(['ready', 'unavailable'])('updates an already delivered incident on %s without losing the first failure', async outcome => {
+    const t = await setup();
+    t.reportSiteIssue('page_error', { phase: 'asset_load', source });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(sent()[0].details.routeOutcome).toBe('pending');
+    t.traceRequest(source, 'refresh', 1, 'complete', 200, 59847);
+    t.traceRoute(2, outcome === 'ready' ? 'ready' : 'failed');
+    t.recordIssueAction('route_import_' + outcome);
+    await vi.advanceTimersByTimeAsync(900);
+    const [first, last] = sent();
+    expect(sent()).toHaveLength(2);
+    expect(last).toMatchObject({ id: first.id, occurredAt: first.occurredAt, sessionId: first.sessionId,
+      details: { source, routeOutcome: outcome, swControlled: false, routeAttempts: '1 failed\n2 ' + (outcome === 'ready' ? 'ready' : 'failed') } });
+    expect(last.details.assetTrace).toContain('refresh 1 complete 200 59847');
+    expect(JSON.stringify(last)).not.toContain('secret');
+  });
+
+  it('retains the final state even when the first POST is in flight', async () => {
+    const t = await setup();
+    let complete!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    t.reportSiteIssue('page_error', { phase: 'asset_load', source });
+    await vi.advanceTimersByTimeAsync(800);
+    t.recordIssueAction('route_import_unavailable');
+    await vi.advanceTimersByTimeAsync(1);
+    complete(new Response('{}', { status: 202 }));
+    await vi.advanceTimersByTimeAsync(900);
+    expect(sent().map(x => x.details.routeOutcome)).toEqual(['pending', 'unavailable']);
+    expect(new Set(sent().map(x => x.id)).size).toBe(1);
+  });
+
+  it('records SPA departure on the old incident only', async () => {
+    const t = await setup();
+    t.reportSiteIssue('page_error', { phase: 'asset_load', source });
+    window.history.pushState({}, '', '/google-ads-banner');
+    t.checkAssetNavigation();
+    t.beginAssetTrace();
+    t.reportSiteIssue('page_error', { phase: 'asset_load', source: '/assets/AIWorkspace-DfJnHaoZ.js' });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(sent().map(x => x.details.routeOutcome)).toEqual(['left', 'pending']);
+  });
+
+  it('sends no normal page event and reports a silent transport retry separately from alerts', async () => {
+    const t = await setup();
+    t.recordIssueAction('route_import_ready');
+    await vi.advanceTimersByTimeAsync(900);
+    expect(fetch).not.toHaveBeenCalled();
+    t.traceRequest(source, 'warmup', 1, 'body', 200, 321);
+    t.traceRequest(source, 'warmup', 2, 'complete', 200, 59847);
+    t.traceRoute(2, 'ready');
+    t.recordIssueAction('route_import_ready');
+    await vi.advanceTimersByTimeAsync(900);
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).toMatchObject({ kind: 'asset_recovered', details: { routeOutcome: 'ready' } });
+    expect(sent()[0].details.assetTrace).toContain('warmup 1 body 200 321');
+    expect(sessionStorage.getItem('bof_issue_queue_v1')).toBeNull();
+  });
+
+  it('records a completed manual reload on the original id only after the fresh route loads', async () => {
+    const t = await setup();
+    t.installSiteIssueMonitoring();
+    t.reportSiteIssue('page_error', { phase: 'asset_load', source });
+    t.recordIssueAction('route_import_unavailable');
+    await vi.advanceTimersByTimeAsync(900);
+    window.__botfRecoveryPending = true;
+    window.dispatchEvent(new Event('pagehide'));
+    delete window.__botfRecoveryPending;
+    await vi.advanceTimersByTimeAsync(1);
+    window.history.replaceState({}, '', '/blog/how-to-clean-vinyl-banner?_botf_refresh=123');
+    vi.resetModules();
+    const next = await import('./siteIssueReporter');
+    next.recordIssueAction('route_import_ready');
+    await vi.advanceTimersByTimeAsync(900);
+    expect(sent().map(x => x.details.routeOutcome)).toEqual(['unavailable', 'reload_requested', 'reload_completed']);
+    expect(new Set(sent().map(x => x.id)).size).toBe(1);
+    expect(sessionStorage.getItem('bof_asset_reload_v1')).toBeNull();
+  });
+});

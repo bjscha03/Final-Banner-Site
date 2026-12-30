@@ -1,3 +1,4 @@
+import { getAssetTrace, installAssetTrace, traceRequest } from './assetTrace';
 import { isProductionHost } from './environment';
 import { isCurrentDeviceInternal } from './trackingPolicy';
 import { issueDetails, issuePage, type SiteIssueInput, type SiteIssueKind } from './siteIssueSchema';
@@ -24,6 +25,77 @@ function scheduleAssetFlush() {
   if (assetFlushTimer) clearTimeout(assetFlushTimer);
   assetFlushTimer = setTimeout(() => { assetFlushTimer = undefined; void flushSiteIssues(); }, 750);
 }
+const RELOAD_KEY = 'bof_asset_reload_v1';
+type Outcome = 'pending' | 'unavailable' | 'ready' | 'left' | 'reload_requested' | 'reload_completed';
+let activeAsset: SiteIssueInput | undefined;
+let completed: { page: string; outcome: Outcome } | undefined;
+
+function queueOutcome(issue: SiteIssueInput, outcome: Outcome) {
+  const trace = outcome === 'reload_completed' || outcome === 'left' ? {} : getAssetTrace();
+  const updated: SiteIssueInput = { ...issue, details: { ...issue.details, ...trace, routeOutcome: outcome } };
+  const items = getQueue();
+  const index = items.findIndex(item => item.id === issue.id);
+  // Replace rather than mutate a request that may already be in flight.
+  if (index >= 0) items[index] = updated;
+  else if (items.length < 20) items.push(updated);
+  persist();
+  scheduleAssetFlush();
+  return updated;
+}
+
+// Reuse the original row even if its 750 ms coalescing window has expired.
+// A late success can still replace the retry UI after a route timeout.
+function finishAsset(outcome: Outcome) {
+  const page = issuePage(window.location.pathname);
+  completed = { page, outcome };
+  if (activeAsset && (activeAsset.page === page || outcome === 'left')) {
+    activeAsset = queueOutcome(activeAsset, outcome);
+    if (outcome === 'reload_requested') {
+      try { sessionStorage.setItem(RELOAD_KEY, JSON.stringify(activeAsset)); } catch { /* Private browsing. */ }
+    }
+    if (outcome !== 'unavailable') activeAsset = undefined;
+  } else if (outcome === 'ready') {
+    // A fully recovered transport failure is diagnostic only. Normal loads
+    // send nothing and an automatic retry does not create an admin alert.
+    const current = completed;
+    setTimeout(() => {
+      try {
+        if (current !== completed || activeAsset || page !== issuePage(window.location.pathname)) return;
+        const trace = getAssetTrace();
+        if (!/ (worker|warmup) 2 /.test(trace.assetTrace || '')) return;
+        void fetch(ENDPOINT, { method: 'POST', credentials: 'omit', keepalive: true,
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+            kind: 'asset_recovered', id: crypto.randomUUID(), occurredAt: new Date().toISOString(),
+            sessionId: getSessionId(), page, traffic: isCurrentDeviceInternal() || navigator.webdriver ? 'test' : 'customer',
+            details: { ...trace, routeOutcome: 'ready', clientBuild: import.meta.env.VITE_COMMIT_REF },
+          }),
+        }).catch(() => {});
+      } catch { /* Best effort only. */ }
+    }, 150);
+  }
+  if (outcome === 'ready' && new URLSearchParams(window.location.search).has('_botf_refresh')) {
+    try {
+      const prior = JSON.parse(sessionStorage.getItem(RELOAD_KEY) || 'null');
+      sessionStorage.removeItem(RELOAD_KEY);
+      if (prior?.page === page && prior.sessionId === getSessionId() && prior.details?.routeOutcome === 'reload_requested'
+        && Date.now() - Date.parse(prior.occurredAt) < 300_000) {
+        queueOutcome({ ...prior, details: issueDetails(prior.details) }, 'reload_completed');
+      }
+    } catch { /* No available reload correlation. */ }
+  }
+}
+
+export function checkAssetNavigation() {
+  try {
+    const page = issuePage(window.location.pathname);
+    if (activeAsset && activeAsset.page !== page) {
+      if (activeAsset.details.routeOutcome === 'pending') queueOutcome(activeAsset, 'left');
+      activeAsset = undefined;
+    }
+    if (completed && completed.page !== page) completed = undefined;
+  } catch { /* Never interfere with SPA navigation. */ }
+}
+
 let uploadStartedAt = 0;
 const breadcrumbs: string[] = [];
 export function recordIssueAction(action: string): void {
@@ -31,6 +103,15 @@ export function recordIssueAction(action: string): void {
     if (!/^[A-Za-z0-9_:-]{1,80}$/.test(action)) return;
     breadcrumbs.push(`${new Date().toISOString()} ${issuePage(window.location.pathname)} ${action}`);
     if (breadcrumbs.length > 8) breadcrumbs.shift();
+    if (enabled() && (action === 'route_import_ready' || action === 'route_import_unavailable')) {
+      // Capture terminal state after the boundary also reports its error.
+      const page = window.location.pathname;
+      queueMicrotask(() => {
+        try {
+          if (window.location.pathname === page) finishAsset(action === 'route_import_ready' ? 'ready' : 'unavailable');
+        } catch { /* Diagnostics must never interrupt rendering. */ }
+      });
+    }
   } catch { /* Diagnostics must not affect the page. */ }
 }
 
@@ -61,11 +142,18 @@ export async function flushSiteIssues(): Promise<void> {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 5000);
       try {
+        const sending = pending[0];
+        let body = JSON.stringify(sending);
+        if (sending.details?.assetTrace && new TextEncoder().encode(body).length > 32768) {
+          const { assetTrace, ...details } = sending.details;
+          body = JSON.stringify({ ...sending, details });
+        }
         const response = await fetch(ENDPOINT, { method: 'POST', credentials: 'omit', keepalive: true,
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pending[0]), signal: controller.signal });
+          headers: { 'Content-Type': 'application/json' }, body, signal: controller.signal });
         if (!response.ok && (response.status >= 500 || response.status === 429)) break;
         // Invalid reports are discarded; never retry a permanent validation failure.
-        pending.shift(); persist(); retries = 0;
+        if (pending[0] === sending) pending.shift();
+        persist(); retries = 0;
       } catch { break; }
       finally { clearTimeout(timeout); }
     }
@@ -100,6 +188,13 @@ export function reportSiteIssue(kind: SiteIssueKind, details: Record<string, unk
     // A failed route import can fail many dependent preloads at once. Keep
     // that burst as one incident and retain each failed asset as evidence.
     const assetKey = asset ? JSON.stringify([page, safeDetails.clientBuild, recoveryDocument]) : null;
+    const trackRoute = assetKey || (pageFailure && safeDetails.phase === 'route_import');
+    if (trackRoute) {
+      const trace = getAssetTrace();
+      if (trace.swControlled !== undefined) Object.assign(safeDetails, trace, {
+        routeOutcome: completed?.page === page ? completed.outcome : 'pending',
+      });
+    }
     if (asset && asset !== 'unknown-module') {
       safeDetails.assetSources = asset;
       safeDetails.assetCount = 1;
@@ -148,6 +243,7 @@ export function reportSiteIssue(kind: SiteIssueKind, details: Record<string, unk
     getQueue().push({ id, kind, occurredAt: new Date(now).toISOString(), page,
       sessionId: getSessionId(), traffic: isCurrentDeviceInternal() || navigator.webdriver ? 'test' : 'customer',
       online: navigator.onLine, details: safeDetails });
+    if (trackRoute && safeDetails.routeOutcome && safeDetails.routeOutcome !== 'ready') activeAsset = queue![queue!.length - 1];
     if (queue!.length > 20) queue!.shift();
     persist();
     if (assetKey && asset) {
@@ -212,6 +308,12 @@ export function installSiteIssueMonitoring() {
   if (!enabled() || installed) return;
   installed = true;
   installScriptDiagnostics();
+  installAssetTrace(() => {
+    // Include messages received between the first link error and the flush.
+    if (activeAsset && activeAsset.page === issuePage(window.location.pathname)) {
+      Object.assign(activeAsset.details, getAssetTrace());
+    }
+  });
   recordIssueAction('monitor_started');
   document.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target.closest('button,a,[role="button"]') : null;
@@ -240,6 +342,15 @@ export function installSiteIssueMonitoring() {
       const url = new URL(raw);
       const base = new URL(import.meta.env.BASE_URL || '/', window.location.origin);
       if (![window.location.origin, base.origin].includes(url.origin) || !/^\/assets\/[A-Za-z0-9_.-]+\.(js|css|mjs)$/.test(url.pathname)) return;
+      // Some browsers expose the failed transfer's timing. A zero size
+      // can also mean cross-origin details were withheld, so keep it unknown.
+      try {
+        const entries = performance.getEntriesByName(url.href, 'resource');
+        const timing = entries[entries.length - 1] as PerformanceResourceTiming | undefined;
+        if (timing && ['script', 'link'].includes(timing.initiatorType)) {
+          traceRequest(url.href, 'resource', 1, 'error', timing.responseStatus, timing.decodedBodySize || undefined);
+        } else traceRequest(url.href, 'resource', 1, 'error');
+      } catch { traceRequest(url.href, 'resource', 1, 'error'); }
       reportSiteIssue('page_error', { phase: 'asset_load', source: url.pathname, assetHost: url.hostname, errorMessage: RESOURCE_FAILURE_MESSAGE });
     } catch { /* Ignore non-site resources. */ }
   }, true);
@@ -263,7 +374,13 @@ export function installSiteIssueMonitoring() {
     if (!(event.reason instanceof Error && event.reason.name === 'AbortError')) reportPageIssue('page_error', event.reason);
   });
   window.addEventListener('online', () => { retries = 0; void flushSiteIssues(); });
-  window.addEventListener('pagehide', () => { void flushSiteIssues(); });
+  window.addEventListener('pagehide', () => {
+    try {
+      if (activeAsset && isChunkRecoveryPending()) finishAsset('reload_requested');
+      else if (activeAsset && activeAsset.details.routeOutcome === 'pending') finishAsset('left');
+    } catch { /* Best effort on unload. */ }
+    void flushSiteIssues();
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { retries = 0; void flushSiteIssues(); } });
   void flushSiteIssues();
 }

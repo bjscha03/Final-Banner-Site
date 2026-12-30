@@ -58,7 +58,8 @@
             return;
           }
           // Registration can finish before clients.claim(). Give first control
-          // at most 500 ms from the head, overlapping the initial JS download.
+          // at most 500 ms from the head. After this, uncontrolled imports
+          // share a bounded HTTP warmup before creating modulepreload links.
           window.__botfAssetRetryReady = new Promise(resolve => {
             const finish = () => {
               clearTimeout(deadline);

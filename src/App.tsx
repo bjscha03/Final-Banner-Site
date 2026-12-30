@@ -5,6 +5,7 @@ import { useCartSync } from "@/hooks/useCartSync";
 import { useCartRevalidation } from "@/hooks/useCartRevalidation";
 import { useCartStore } from "@/store/cart";
 import { toast } from "@/components/ui/use-toast";
+import { checkAssetNavigation } from "@/lib/siteIssueReporter";
 import { captureAttributionFromLocation } from "@/lib/attribution";
 import AnalyticsController from "@/components/AnalyticsController";
 import RouteRobotsPolicy from "@/components/RouteRobotsPolicy";
@@ -150,6 +151,7 @@ const CartSyncWrapper = ({ children }: { children: React.ReactNode }) => {
 
 const AttributionCapture = () => {
   const location = useLocation();
+  useEffect(checkAssetNavigation, [location.pathname]);
   useEffect(() => {
     captureAttributionFromLocation();
   }, [location.search]);

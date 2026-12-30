@@ -43,6 +43,32 @@ export default defineConfig(({ mode }) => ({
       // CSS is emitted late in generateBundle. Build the rules from the final output.
       writeBundle({ dir }, bundle) {
         if (!dir) throw new Error('Expected a directory for the published asset bundle.');
+        // Include only the static dependencies of each recoverable route.
+        // Resolve final hashed filenames from this build, excluding scripts
+        // already required to start the app and all nested lazy imports.
+        if (process.env.DEPLOY_URL && bundle['index.html']) {
+          const chunks = Object.values(bundle).filter(item => item.type === 'chunk');
+          const graph = (file: string, seen: Set<string>) => {
+            const chunk = bundle[file];
+            if (seen.has(file) || chunk?.type !== 'chunk') return;
+            seen.add(file);
+            for (const dependency of chunk.imports) graph(dependency, seen);
+          };
+          const startup = new Set<string>();
+          for (const chunk of chunks) if (chunk.isEntry) graph(chunk.fileName, startup);
+          const routes: Record<string, string[]> = {};
+          for (const name of ['GoogleAdsBanner', 'BlogPostPage', 'Design', 'Index']) {
+            const root = chunks.find(chunk => chunk.moduleIds.some(id => id.endsWith(`/src/pages/${name}.tsx`)));
+            if (!root) throw new Error(`Missing route entry for ${name}`);
+            const files = new Set<string>();
+            graph(root.fileName, files);
+            routes[name] = [...files].filter(file => !startup.has(file));
+          }
+          const html = path.join(dir, 'index.html');
+          const data = JSON.stringify(routes).replace(/</g, '\\u003c');
+          writeFileSync(html, readFileSync(html, 'utf8').replace('</head>',
+            `<script type="application/json" id="bof-route-assets">${data}</script>\n  </head>`));
+        }
         const baseHeaders = readFileSync(path.join(__dirname, 'public/_headers'), 'utf8');
         const chunks = Object.keys(bundle).filter(file => /^assets\/.+\.(js|css)$/.test(file)).sort();
         const rules = chunks.map(file =>

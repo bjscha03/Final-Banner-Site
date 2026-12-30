@@ -1,3 +1,5 @@
+import { traceRequest } from './assetTrace';
+
 const CHUNK_RECOVERY_STORAGE_KEY = 'botf_chunk_recovery_at';
 
 type ManualRecoveryWindow = Pick<Window, 'location' | 'sessionStorage'> & Partial<Pick<Window, 'fetch' | 'document'>> & { __botfRecoveryPending?: boolean };
@@ -29,7 +31,7 @@ function rememberFailedAsset(target: ManualRecoveryWindow, event: Event) {
 /** True only after every requested asset was read successfully with its
  * expected content type. A timeout, offline response or HTML fallback isn't
  * evidence that a fresh document can load the same modules. */
-export function refreshFailedChunkAssets(target: ManualRecoveryWindow = window, signal?: AbortSignal): Promise<boolean> {
+export function refreshFailedChunkAssets(target: ManualRecoveryWindow = window, signal?: AbortSignal, attempt = 1): Promise<boolean> {
   // Safari can reject import() without firing an error on its modulepreload
   // link. In that case the DOM still identifies the current build's modules.
   // Refresh only those application assets; never guess a URL or execute text.
@@ -58,11 +60,30 @@ export function refreshFailedChunkAssets(target: ManualRecoveryWindow = window, 
     signal?.addEventListener('abort', cancel, { once: true });
     const assets = [...failedAssets.get(target)!];
     void Promise.allSettled(assets.map(async url => {
-      const response = await target.fetch!(url, { cache: 'reload', credentials: 'same-origin', signal: controller.signal });
-      const bytes = await response.arrayBuffer();
-      const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-      return response.status === 200 && !response.redirected && bytes.byteLength > 0 &&
-        (new URL(url).pathname.endsWith('.css') ? mime === 'text/css' : mime === 'application/javascript' || mime === 'text/javascript');
+      let status = 0;
+      let bytes = 0;
+      try {
+        const response = await target.fetch!(url, { cache: 'reload', credentials: 'same-origin', signal: controller.signal });
+        status = response.status;
+        if (response.body) {
+          const reader = response.body.getReader();
+          while (true) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            bytes += chunk.value.byteLength;
+          }
+        } else bytes = (await response.arrayBuffer()).byteLength;
+        const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        const valid = new URL(url).pathname.endsWith('.css') ? mime === 'text/css' :
+          mime === 'application/javascript' || mime === 'text/javascript';
+        const stage = status !== 200 || response.redirected ? 'headers' : !valid ? 'mime' : !bytes ? 'body' : 'complete';
+        traceRequest(url, 'refresh', attempt, stage, status, bytes);
+        return stage === 'complete';
+      } catch {
+        traceRequest(url, 'refresh', attempt, signal?.aborted ? 'abort' : controller.signal.aborted ? 'timeout' :
+          status ? 'body' : 'network', status, status ? bytes : undefined);
+        return false;
+      }
     })).then(results => finish(assets.length === failedAssets.get(target)?.size &&
       results.every(result => result.status === 'fulfilled' && result.value)));
   });

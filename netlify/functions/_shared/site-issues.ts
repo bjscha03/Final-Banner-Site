@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { SITE_ISSUE_KINDS, deviceInfo, issueDetails, issuePage, knownIssueCrawler, type SiteIssue } from '../../../src/lib/siteIssueSchema';
+import type { Store } from '@netlify/blobs';
+import { SITE_ISSUE_KINDS, assetRecoveryDetails, deviceInfo, issueDetails, issuePage, knownIssueCrawler, type SiteIssue } from '../../../src/lib/siteIssueSchema';
 
 export const STORE_NAME = 'site-issues-v1';
 export const MAX_REPORT_BYTES = 32768;
@@ -12,12 +13,21 @@ export function validOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
   return origin === 'https://bannersonthefly.com' || origin === 'https://www.bannersonthefly.com';
 }
+function assetReport(kind: SiteIssue['kind'], details: SiteIssue['details']) {
+  return (kind === 'page_error' || kind === 'page_crash') && (
+    details.phase === 'asset_load' || details.phase === 'route_import' || details.recovery === 'route_retry' ||
+    /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading chunk \S+ failed|ChunkLoadError|CSS_CHUNK_LOAD_FAILED|Unable to preload CSS for/i.test(String(details.errorMessage || ''))
+  );
+}
 export function normalizeReport(body: any, agent: string, deployId: string, now = Date.now()): SiteIssue | null {
-  if (!body || !UUID.test(body.id) || !UUID.test(body.sessionId) || !SITE_ISSUE_KINDS.includes(body.kind)) return null;
+  if (!body || typeof body.id !== 'string' || !UUID.test(body.id) || typeof body.sessionId !== 'string' || !UUID.test(body.sessionId) || !SITE_ISSUE_KINDS.includes(body.kind)) return null;
   const occurred = Date.parse(body.occurredAt);
   if (!Number.isFinite(occurred) || occurred < now - 86_400_000 || occurred > now + 300_000) return null;
   const crawler = knownIssueCrawler(agent);
   const details = issueDetails(body.details);
+  if (!assetReport(body.kind, details)) {
+    for (const key of ['swControlled', 'swVersion', 'assetTrace', 'routeAttempts', 'routeOutcome']) delete details[key];
+  }
   // Exact external CefSharp bridge failure, verified in its upstream source:
   // https://github.com/cefsharp/CefSharp/blob/05577b7bf3933a057d42dabe0dc915676f9463a8/CefSharp/Internals/JavascriptObjectRepository.cs
   // Retain the report in history. Never archive a crash, an upload/payment
@@ -42,11 +52,71 @@ export function issueKey(issue: Pick<SiteIssue, 'occurredAt' | 'id'>) { return `
 export function validIssueKey(value: unknown): value is string {
   return typeof value === 'string' && /^events\/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\/[a-f0-9-]{36}$/.test(value);
 }
-export async function saveIssue(store: any, issue: SiteIssue) {
+type IssueStore = Pick<Store, 'getWithMetadata' | 'setJSON'>;
+
+// The admin and late route evidence can arrive in either order. Re-apply the
+// intended change to the latest row on conflict, never write a stale snapshot.
+export async function updateIssue(store: IssueStore, key: string, revise: (saved: SiteIssue) => SiteIssue) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const entry = await store.getWithMetadata(key, { type: 'json' });
+    if (!entry) return null;
+    const next = revise(entry.data);
+    if (next === entry.data) return next;
+    if (!entry.etag) throw new Error('Missing issue version');
+    if ((await store.setJSON(key, next, { onlyIfMatch: entry.etag })).modified) return next;
+  }
+  throw new Error('Concurrent issue updates');
+}
+
+function mergeRecovery(saved: SiteIssue, issue: SiteIssue, incoming: SiteIssue['details']) {
+  if (saved.id !== issue.id || saved.occurredAt !== issue.occurredAt || saved.sessionId !== issue.sessionId ||
+      saved.kind !== issue.kind || saved.page !== issue.page || !assetReport(saved.kind, saved.details)) return saved;
+  const prior = saved.details;
+  const from = prior.routeOutcome;
+  const to = incoming.routeOutcome;
+  const reload = to === 'reload_requested' || to === 'reload_completed';
+  const advances = !from || from === 'pending' || (from === 'unavailable' && to === 'ready') ||
+    ((from === 'unavailable' || from === 'left') && reload) || (from === 'reload_requested' && to === 'reload_completed');
+  // Revalidate the union to cap each field across replays. Do not copy any
+  // identity, status, free text or error evidence from the follow-up request.
+  const evidence = assetRecoveryDetails({
+    swControlled: prior.swControlled ?? incoming.swControlled,
+    swVersion: prior.swVersion && prior.swVersion !== 'unknown' ? prior.swVersion : incoming.swVersion ?? prior.swVersion,
+    routeOutcome: advances ? to ?? from : from,
+    routeAttempts: [prior.routeAttempts, incoming.routeAttempts].filter(Boolean).join('\n'),
+    assetTrace: [prior.assetTrace, incoming.assetTrace].filter(Boolean).join('\n'),
+  });
+  if (Object.entries(evidence).every(([key, value]) => prior[key] === value)) return saved;
+  return { ...saved, details: { ...prior, ...evidence } };
+}
+
+export async function saveIssue(store: IssueStore, issue: SiteIssue) {
   const key = issueKey(issue);
   // Queue retries are idempotent and cannot reopen a reviewed issue.
-  await store.setJSON(key, issue, { onlyIfNew: true });
-  return key;
+  const result = await store.setJSON(key, issue, { onlyIfNew: true });
+  if (result.modified || !assetReport(issue.kind, issue.details)) return key;
+  const incoming = assetRecoveryDetails(issue.details);
+  if (!Object.keys(incoming).length) return key;
+  await updateIssue(store, key, saved => mergeRecovery(saved, issue, incoming));
+  return null; // Evidence update, not another site_issue_received event.
+}
+
+// A successful worker retry can be invisible to the page. Keep these samples
+// out of the issue store and accept only the constrained diagnostic format.
+export function recoveredAssetEvent(body: any, agent: string, deployId: string) {
+  const issue = normalizeReport({ ...body, kind: 'page_error' }, agent, deployId);
+  if (!issue || typeof body.page !== 'string' || typeof body.occurredAt !== 'string') return null;
+  const evidence = assetRecoveryDetails(body.details);
+  const trace = evidence.assetTrace;
+  if (evidence.routeOutcome !== 'ready' || typeof trace !== 'string' || !/ (?:worker|warmup) 2 /.test(trace)) return null;
+  // The log-only path must reject malformed evidence, even when accompanied
+  // by a valid retry. The incident path above keeps whatever can be verified.
+  for (const key of ['swControlled', 'swVersion', 'assetTrace', 'routeAttempts']) {
+    if (evidence[key] !== body.details[key]) return null;
+  }
+  const build = issue.details.clientBuild;
+  return { event: 'asset_recovered', id: issue.id, page: issue.page, traffic: issue.traffic, deployId: issue.deployId,
+    clientBuild: typeof build === 'string' && /^[0-9a-f]{40}$/i.test(build) ? build : 'unknown', details: evidence };
 }
 // Scheduled monitoring can read hosting logs without an administrator browser
 // session. Keep the log envelope explicit: no artwork, free text, stack, contact

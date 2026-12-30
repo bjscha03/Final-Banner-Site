@@ -6,8 +6,14 @@ import { isOpenCustomerIssue } from '../../../src/lib/siteIssueSchema';
 
 const mocks = vi.hoisted(() => {
   const records = new Map<string, any>();
+  const etag = (key: string) => JSON.stringify(records.get(key));
   return { records, store: {
-    setJSON: vi.fn(async (key, value, options) => { if (!options?.onlyIfNew || !records.has(key)) records.set(key, value); }),
+    setJSON: vi.fn(async (key, value, options) => {
+      if ((options?.onlyIfNew && records.has(key)) || (options?.onlyIfMatch && options.onlyIfMatch !== etag(key))) return { modified: false };
+      records.set(key, value);
+      return { modified: true, etag: etag(key) };
+    }),
+    getWithMetadata: vi.fn(async key => records.has(key) ? { data: records.get(key), etag: etag(key), metadata: {} } : null),
     get: vi.fn(async key => records.get(key) || null),
     list: vi.fn(async () => ({ blobs: [...records.keys()].map(key => ({ key, etag: JSON.stringify(records.get(key)) })) })),
   }, getStore: vi.fn() };
@@ -226,4 +232,145 @@ it('persists named script attribution and sanitized lifecycle evidence through t
   expect(history.issues[0].details).toMatchObject({ ...source, scriptAttribution: 'browser_source', line: 2, column: 7 });
   expect(JSON.parse(history.issues[0].details.scriptLoadEvents)[0]).toMatchObject({ ...source, ageMs: 123 });
   expect(JSON.stringify(history.issues[0])).not.toContain('private');
+});
+
+describe('asset load evidence', () => {
+  const asset = '6b33cecd1f3082f3a57b4451--bannersonthefly.netlify.app /assets/AIWorkspace-DfJnHaoZ.js';
+  const failed = `${asset} worker 1 body 200 816`;
+  const retried = `${asset} worker 2 complete 200 8912`;
+  const input = () => ({ ...body(), kind: 'page_error', details: { phase: 'asset_load', errorMessage: 'Importing a module script failed.',
+    assetTrace: failed, swVersion: 'unknown', swControlled: true, routeAttempts: '1 started', routeOutcome: 'pending' } });
+  const post = (value: unknown) => report(request('POST', value), context);
+
+  it('admits only bounded public JS traces, worker versions and known route states', () => {
+    const event = input();
+    const valid = [failed, 'www.bannersonthefly.com /assets/posts-12345678.js refresh 3 mime 599 ?',
+      'bannersonthefly.com /assets/BlogPostPage-CHuLe73V.js resource 1 error 0 0'];
+    const invalid = ['wrong.net /assets/app-12345678.js', asset + '?token=private', asset.replace('assets', 'uploads'),
+      asset.replace('AIWorkspace', 'sk_test_customer'), asset.replace('DfJnHaoZ', 'short'), asset.replace('.js', '.html'),
+    ].map(name => name + ' worker 1 complete 200 1');
+    invalid.push(...['worker 1 complete 600 0', 'worker 1 complete 200 -1', 'worker 1 body 200 9007199254740992',
+      'worker 4 complete 200 30', 'worker 1 secret 0 1', 'cookie 1 body 0 10', 'worker 1 error 0 0 customer@example.com'].map(s => asset + ' ' + s));
+    const normalized = normalizeReport({ ...event, details: { phase: 'asset_load', swControlled: 'true', swVersion: 'secret',
+      routeOutcome: 'customer@example.com', routeAttempts: '0 ready\n1 started\n1 failed\n2 ready\n4 timeout\nprivate',
+      assetTrace: [...invalid, ...valid].join('\n') } }, '', 'deploy')!;
+    expect(normalized.details).toEqual({ phase: 'asset_load', routeAttempts: '1 failed\n2 ready', assetTrace: valid.join('\n') });
+    const lines = Array.from({ length: 85 }, (_, i) => `${asset} warmup 1 body 200 ${i}`);
+    const limited = normalizeReport({ ...event, details: { ...event.details, assetTrace: lines.join('\n') } }, '', 'deploy')!;
+    expect(String(limited.details.assetTrace).split('\n')).toHaveLength(80);
+  });
+
+  it.each(['page_error', 'page_crash'])('enriches %s once without changing a reviewed record or logging another incident', async kind => {
+    const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const initial = { ...input(), kind };
+      await post(initial);
+      const key = issueKey(initial);
+      const saved = { ...mocks.records.get(key), status: 'resolved', resolution: 'Reviewed independently', reviewedAt: 'prior', resolvedAt: 'prior' };
+      mocks.records.set(key, saved);
+      const late = { ...initial, traffic: 'test', online: false, details: { ...initial.details, errorMessage: 'replacement',
+        swControlled: false, swVersion: 'asset-retry-v3', routeAttempts: '1 failed\n2 ready', routeOutcome: 'ready', assetTrace: retried } };
+      const before = await listIssues(mocks.store, null);
+      for (const value of [late, initial, late]) expect((await post(value)).status).toBe(202);
+      expect(mocks.records.size).toBe(1);
+      expect(mocks.records.get(key)).toEqual({ ...saved, details: { ...saved.details, swVersion: 'asset-retry-v3',
+        assetTrace: [failed, retried].join('\n'), routeAttempts: '1 failed\n2 ready', routeOutcome: 'ready' } });
+      expect(mocks.store.setJSON.mock.calls.filter(([, , options]) => options.onlyIfMatch)).toHaveLength(1);
+      expect((await listIssues(mocks.store, before.headers.get('etag'))).status).toBe(200);
+      expect(log).toHaveBeenCalledOnce();
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/assetTrace|sessionId|AIWorkspace|replacement/);
+    } finally { log.mockRestore(); }
+  });
+
+  it('accepts late success and reload completion without letting stale snapshots overwrite them', async () => {
+    const initial = input();
+    const key = issueKey(initial);
+    for (const [steps, expected] of [
+      [['unavailable', 'ready', 'unavailable'], 'ready'],
+      [['left', 'reload_requested', 'reload_completed', 'left'], 'reload_completed'],
+      [['unavailable', 'reload_completed', 'reload_requested'], 'reload_completed'],
+    ] as const) {
+      mocks.records.clear();
+      for (const routeOutcome of steps) await post({ ...initial, details: { ...initial.details, routeOutcome } });
+      expect(mocks.records.get(key).details.routeOutcome).toBe(expected);
+    }
+  });
+
+  it('ignores a different session, kind or page and leaves unrelated reports immutable', async () => {
+    const initial = input();
+    await post(initial);
+    const saved = mocks.records.get(issueKey(initial));
+    const late = { ...initial, details: { ...initial.details, routeOutcome: 'ready' } };
+    for (const change of [{ sessionId: initial.id }, { kind: 'page_crash' }, { page: '/other' }]) {
+      await post({ ...late, ...change });
+    }
+    expect(mocks.records.get(issueKey(initial))).toEqual(saved);
+    for (const other of [{ ...initial, kind: 'checkout_error' }, { ...initial, details: { errorMessage: 'Script error.' } }]) {
+      mocks.records.clear();
+      await post(other);
+      await post({ ...late, kind: other.kind });
+      expect(mocks.records.get(issueKey(other)).details.routeOutcome).toBeUndefined();
+    }
+  });
+
+  it('keeps both review state and late evidence whichever conditional write wins', async () => {
+    const initial = input();
+    const key = issueKey(initial);
+    const late = { ...initial, details: { ...initial.details, routeOutcome: 'unavailable' } };
+    await post(initial);
+    const readThenUpdate = (change: (row: any) => any) => mocks.store.getWithMetadata.mockImplementationOnce(async key => {
+      const data = mocks.records.get(key);
+      mocks.records.set(key, change(data));
+      return { data, etag: JSON.stringify(data), metadata: {} };
+    });
+    readThenUpdate(row => ({ ...row, status: 'reviewed' }));
+    await post(late);
+    expect(mocks.records.get(key)).toMatchObject({ status: 'reviewed', details: { routeOutcome: 'unavailable' } });
+    readThenUpdate(row => ({ ...row, details: { ...row.details, routeOutcome: 'ready' } }));
+    const result = await admin(request('PATCH', { key, status: 'resolved', resolution: 'An independent review verified the deployment.' },
+      { authorization: 'test-token' }), context);
+    expect(result.status).toBe(200);
+    expect(mocks.records.get(key)).toMatchObject({ status: 'resolved', details: { routeOutcome: 'ready' } });
+    expect(mocks.store.getWithMetadata).toHaveBeenCalledTimes(4);
+  });
+
+  it('returns a retryable error on repeated conflicts without falling back to an unconditional write', async () => {
+    const initial = input();
+    const key = issueKey(initial);
+    const late = { ...initial, details: { ...initial.details, routeOutcome: 'ready' } };
+    await post(initial);
+    for (let i = 0; i < 3; i++) {
+      mocks.store.getWithMetadata.mockResolvedValueOnce({ data: mocks.records.get(key), etag: 'stale', metadata: {} });
+    }
+    expect((await post(late)).status).toBe(503);
+    expect(mocks.records.get(key).details.routeOutcome).toBe('pending');
+    expect((await post(late)).status).toBe(202);
+    expect(mocks.records.get(key).details.routeOutcome).toBe('ready');
+    expect(mocks.records.size).toBe(1);
+  });
+
+  it('logs only confirmed sanitized recoveries with no incident, alert, or private diagnostics', async () => {
+    const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const evidence = { swControlled: true, swVersion: 'asset-retry-v3', routeAttempts: '1 ready', routeOutcome: 'ready',
+        assetTrace: [failed, retried].join('\n') };
+      const clientBuild = 'c0f95e0007ead79a10ba3a1f15ed87ba04656e30';
+      const event = { ...body(), kind: 'asset_recovered', details: { ...evidence, clientBuild, stack: 'private', note: 'customer@example.com' } };
+      expect((await post(event)).status).toBe(202);
+      expect(JSON.parse(log.mock.calls[0][0])).toEqual({ event: 'asset_recovered', id: event.id, page: '/design',
+        traffic: 'customer', clientBuild, deployId: context.deploy.id, details: evidence });
+      const warmup = evidence.assetTrace.replaceAll('worker', 'warmup');
+      expect((await post({ ...event, details: { ...evidence, assetTrace: warmup, clientBuild: 'private' } })).status).toBe(202);
+      expect(JSON.parse(log.mock.calls[1][0]).clientBuild).toBe('unknown');
+      for (const invalid of [{ routeOutcome: 'pending' }, { swVersion: 'private' }, { swControlled: 'yes' }, { routeAttempts: '1 ready\nprivate' },
+        { assetTrace: failed }, { assetTrace: retried.replace('worker', 'refresh') },
+        { assetTrace: retried + '\nprivate' }, { assetTrace: retried.replace('worker', 'bad') }]) {
+        expect((await post({ ...event, details: { ...evidence, ...invalid } })).status).toBe(400);
+      }
+      expect((await post({ ...event, sessionId: 'invalid' })).status).toBe(400);
+      expect((await report(request('POST', event), { deploy: { context: 'deploy-preview' } } as any)).status).toBe(503);
+      expect(log).toHaveBeenCalledTimes(2);
+      expect(mocks.getStore).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); }
+  });
 });
