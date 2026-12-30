@@ -75,6 +75,9 @@ async function serveReleases() {
         <script type="module" src="https://${hosts[release]}${assets(release, 'entry')}"></script>`);
     }
     if (!release || !resource.endsWith('-' + release.repeat(8) + '.js')) return reply(404, 'text/plain', 'Missing in this release');
+    // A keeps the old origin-only response. B models the emitted JS rules
+    // checked by scripts/verify-local-build.mjs, including on OPTIONS.
+    if (host === hosts.B) res.setHeader('Access-Control-Allow-Headers', '*');
     const js = body => reply(200, 'application/javascript', body, 'public, max-age=31536000, immutable');
     if (resource === assets(release, 'entry')) {
       return js(`window.openRoute = async name => {
@@ -114,7 +117,7 @@ async function serveReleases() {
   const proxyPort = await listen(proxy);
   return {
     proxy: { server: 'http://127.0.0.1:' + proxyPort },
-    reset() { active = 'A'; calls.length = 0; failures.clear(); },
+    reset(release) { active = release; calls.length = 0; failures.clear(); },
     publishB() { active = 'B'; },
     fail(host, resource, status, remaining = Infinity, method = 'GET') {
       failures.set(`${method} ${host}${resource}`, { status, remaining });
@@ -141,8 +144,8 @@ test('native module delivery across two releases', { timeout: 120_000 }, async t
     });
   t.after(() => browser.close());
 
-  async function open(t, controlled, pathname = '/') {
-    fixture.reset();
+  async function open(t, controlled, pathname = '/', release = 'A') {
+    fixture.reset(release);
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     t.after(() => context.close());
     const page = await context.newPage();
@@ -182,9 +185,25 @@ test('native module delivery across two releases', { timeout: 120_000 }, async t
     });
   }
 
-  // Chromium passes the page's extra header to the worker. The deploy serves
-  // anonymous GETs with Allow-Origin but doesn't allow custom request headers.
+  // Chromium forwards extra request headers to the worker.
   if (process.env.ASSET_TEST_BROWSER !== 'webkit') {
+    for (const release of ['A', 'B']) {
+      const legacy = release === 'A';
+      await t.test(`a persistent worker header ${legacy ? 'blocks origin-only' : 'loads preflight-enabled'} article scripts`, async t => {
+        const page = await open(t, true, articlePath, release);
+        // Context-wide headers also apply to the worker's clean retry,
+        // unlike page-only headers in the existing regression below.
+        await page.context().setExtraHTTPHeaders({ 'Cache-Control': 'no-cache' });
+        assert.equal(await statusOf(page, 'BlogPostPage'), legacy ? 'rejected' : release);
+        for (const name of legacy ? ['BlogPostPage'] : ['BlogPostPage', 'posts', 'index']) {
+          const file = assets(release, name);
+          assert.equal(fixture.count(hosts[release], file, 'OPTIONS'), legacy ? 2 : 1);
+          assert.equal(fixture.count(hosts[release], file), legacy ? 0 : 1);
+        }
+        assert.equal(fixture.count(site, articlePath), 1);
+      });
+    }
+
     await t.test('a rejected CORS preflight recovers the article and dependency on the original deploy', async t => {
       const page = await open(t, true);
       fixture.publishB();

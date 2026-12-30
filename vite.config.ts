@@ -71,9 +71,13 @@ export default defineConfig(({ mode }) => ({
         }
         const baseHeaders = readFileSync(path.join(__dirname, 'public/_headers'), 'utf8');
         const chunks = Object.keys(bundle).filter(file => /^assets\/.+\.(js|css)$/.test(file)).sort();
-        const rules = chunks.map(file =>
-          `/${file}\n  Cache-Control: public, max-age=31536000, immutable`
-        );
+        const rules = chunks.map(file => {
+          // A browser can add request headers again after the worker clears
+          // them on retry. Allow anonymous preflights only on these exact
+          // public JS files. Authorization still requires an explicit opt-in.
+          const preflight = file.endsWith('.js') ? '\n  Access-Control-Allow-Headers: *' : '';
+          return `/${file}\n  Cache-Control: public, max-age=31536000, immutable${preflight}`;
+        });
         writeFileSync(path.join(dir, '_headers'), [baseHeaders.trimEnd(), ...rules].join('\n\n') + '\n');
       },
     },
