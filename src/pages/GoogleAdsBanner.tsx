@@ -288,7 +288,7 @@ const GoogleAdsBanner: React.FC = () => {
   const widthInR = parseInt(widthInRStr, 10) || 0;
   const heightFt = parseInt(heightFtStr, 10) || 0;
   const heightInR = parseInt(heightInRStr, 10) || 0;
-  const { material, setMaterial, setDoubleSided } = useBannerPrinting();
+  const { material, setMaterial, setDoubleSided } = useBannerPrinting(productType === 'banner');
   const isDoubleSidedBanner = productType === 'banner' && material === '18oz_double';
   const requestedEditItem = searchParams.get('editItem');
   const handleBannerPrintSidesChange = (doubleSided: boolean) => {
@@ -754,6 +754,10 @@ const GoogleAdsBanner: React.FC = () => {
     ? { ...MATERIALS.find(m => m.mapped === '18oz')!, label: '18oz Vinyl · Double-Sided' }
     : MATERIALS.find(m => m.mapped === material) || MATERIALS[0];
   const materialLabel = isCarMagnet ? 'Premium Magnetic Material' : selectedMaterial.label;
+  const mobileMaterialLabel = isDoubleSidedBanner ? '18oz · 2 sides' : material === 'mesh' ? materialLabel : material;
+  const mobileSelection = isYardSign || isCarMagnet
+    ? `Qty ${isYardSign ? yardSignTotalQty : quantity}`
+    : mobileMaterialLabel + (quantity > 1 ? ` · Qty ${quantity}` : '');
   const grommetsLabel = DESIGN_GROMMET_OPTIONS.find(o => o.value === grommets)?.label || 'None';
   const widthDisplay = (isYardSign || isCarMagnet) ? `${widthIn}"` : (widthInR > 0 ? `${widthFt}'${widthInR}"` : `${widthFt}'`);
   const heightDisplay = (isYardSign || isCarMagnet) ? `${heightIn}"` : (heightInR > 0 ? `${heightFt}'${heightInR}"` : `${heightFt}'`);
@@ -1746,18 +1750,19 @@ const GoogleAdsBanner: React.FC = () => {
     });
   }, [showPreview, aiDesignSession, aiPrompt, aiEditPrompt, fitUndo, removeArtwork, handleFileUpload]);
 
+  const availableDeleteUndo = !uploadedFile && !aiModalOpen ? undoDeletedArtwork : null;
   useEffect(() => {
-    if (uploadedFile || !undoDeletedArtwork) return;
+    if (!availableDeleteUndo) return;
     const undoDeleteKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
-        event.preventDefault(); undoDeletedArtwork();
+        event.preventDefault(); availableDeleteUndo();
       }
     };
     window.addEventListener('keydown', undoDeleteKey);
     return () => window.removeEventListener('keydown', undoDeleteKey);
-  }, [uploadedFile, undoDeletedArtwork]);
+  }, [availableDeleteUndo]);
 
   const resetPreview = useCallback(() => {
     removeArtwork();
@@ -2578,14 +2583,14 @@ const GoogleAdsBanner: React.FC = () => {
     quantityConfirmed: quantity > 0,
     optionsReviewed: true,
     sizeLabel: `${widthIn}" × ${heightIn}"`,
-    materialLabel: isDoubleSidedBanner ? '18oz Vinyl · Double-Sided' : material === '13oz' ? '13oz Vinyl' : material === '15oz' ? '15oz Vinyl' : material,
+    materialLabel,
     quantityLabel: `Qty ${quantity}`,
     optionsLabel: isCarMagnet
       ? getCarMagnetRoundedCornersLabel(carMagnetRoundedCorners)
       : finishingType === 'none'
         ? 'No finishing'
         : 'Selected finishing',
-  }), [showEntryCta, widthIn, heightIn, material, isCarMagnet, carMagnetRoundedCorners, quantity, isUploading, uploadError, uploadedFile, hasConfirmedSize, hasConfirmedMaterial, hasConfirmedQuantity, hasReviewedOptions, finishingType]);
+  }), [showEntryCta, widthIn, heightIn, material, materialLabel, isCarMagnet, carMagnetRoundedCorners, quantity, isUploading, uploadError, uploadedFile, hasConfirmedSize, hasConfirmedMaterial, hasConfirmedQuantity, hasReviewedOptions, finishingType]);
 
   const builderProgress = useMemo(() => getProgress(builderState), [builderState]);
 
@@ -3712,7 +3717,7 @@ const GoogleAdsBanner: React.FC = () => {
         {!bannerType.retractable && <MobileSubtotalBar
           compact
           compactDiscountLabel={isYardSign || isCarMagnet ? nonBannerOffer.label : mobileDiscountLabel}
-          selectionLabel={`${widthDisplay} × ${heightDisplay} · ${isYardSign ? `Qty ${yardSignTotalQty}` : isCarMagnet ? `Qty ${quantity}` : quantity > 1 ? `Qty ${quantity}` : isDoubleSidedBanner ? '18oz · 2 sides' : material}`}
+          selectionLabel={`${widthDisplay} × ${heightDisplay} · ${mobileSelection}`}
           uploadRecovery={!isYardSign && !isCarMagnet && isUploading ? { onCancel: cancelArtworkUpload } : undefined}
           primaryAction={!isYardSign && !isCarMagnet ? mobilePaidLayout ? paidMobileAction : mobileBannerAction : { label: mobileCta.label, disabled: mobileCta.disabled || firstOrderOffer.checking, onClick: mobileCta.onClick || scrollToOrder }}
           promotionNote={bannerPromoActuallyApplied && bannerPromoResolution.promoDiscountCode === 'NEW20' ? FIRST_ORDER_APPLIED_LABEL : undefined}
@@ -3735,8 +3740,8 @@ const GoogleAdsBanner: React.FC = () => {
           }
         />}
 
-      {!uploadedFile && undoDeletedArtwork && <div role="status" className="fixed bottom-24 left-1/2 z-[11030] flex -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm shadow-lg">
-        Artwork deleted<button type="button" onClick={undoDeletedArtwork} className="min-h-11 px-3 font-semibold text-violet-700">Undo delete</button>
+      {availableDeleteUndo && <div role="status" className="fixed bottom-24 left-1/2 z-[11030] flex -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm shadow-lg">
+        Artwork deleted<button type="button" onClick={availableDeleteUndo} className="min-h-11 px-3 font-semibold text-violet-700">Undo delete</button>
       </div>}
 
       <AIArtworkFitDialog open={fitModalOpen && !isYardSign} productType={isCarMagnet ? 'car_magnet' : 'banner'} onOpenChange={setFitModalOpen}

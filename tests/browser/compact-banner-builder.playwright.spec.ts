@@ -671,3 +671,70 @@ test('yard sign hardware stays clear through upload, quantity changes and checko
   expect(cart[0].yard_sign_designs[0].placementPreview.previewUrl).toBe(savedPreview);
 });
 
+
+test('banner material links agree with the picker, summary and price', async ({ page }, info) => {
+  await installUploadAndFunctionHarness(page, 'linked-material-' + info.project.name);
+  const mobile = page.viewportSize()!.width < 1024;
+  const summary = mobile ? page.getByTestId('mobile-subtotal-bar') : page.getByTestId('price-breakdown').filter({ visible: true }).first();
+  const picker = page.locator('#material-section button[aria-haspopup="listbox"]');
+  for (const [key, label, price] of [
+    ['13oz', '13oz Vinyl', '$72.00'],
+    ['15oz', '15oz Vinyl', '$86.40'],
+    ['18oz', '18oz Vinyl', '$108.00'],
+    ['mesh', 'Mesh Fence', '$86.40'],
+  ]) {
+    await page.goto('/design?product=banner&material=' + key, { waitUntil: 'domcontentloaded' });
+    await expect(picker).toContainText(label);
+    await expect(summary).toContainText("6' × 3'");
+    await expect(summary).toContainText(mobile && key !== 'mesh' ? key : label);
+    await expect(summary).toContainText(price);
+    await picker.click();
+    await expect(page.getByRole('option', { selected: true })).toContainText(label);
+    await picker.click();
+  }
+
+  await page.locator('#size-section').getByRole('button', { name: /^10' × 4'/ }).click();
+  await page.getByRole('button', { name: 'Increase quantity' }).click();
+  await expect(summary).toContainText("10' × 4'");
+  await expect(summary).toContainText('Mesh Fence');
+  await expect(summary).toContainText('$384.00');
+});
+
+test('uploaded PNG fills a 10 by 4 banner and delete undo stays outside Create with AI', async ({ page }, info) => {
+  await installUploadAndFunctionHarness(page, 'delete-then-create-' + info.project.name);
+  await page.goto('/design?product=banner&material=mesh', { waitUntil: 'domcontentloaded' });
+  await page.locator('#size-section').getByRole('button', { name: /^10' × 4'/ }).click();
+  await page.getByRole('button', { name: 'Increase quantity' }).click();
+  const png = await sharp(await asymmetricArtwork()).resize(1500, 600, { fit: 'fill' }).png().toBuffer();
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#upload-section').getByRole('button', { name: /^Upload (your )?artwork$/ }).click();
+  await (await chooser).setFiles({ name: 'test-10x4.png', mimeType: 'image/png', buffer: png });
+  await expect(page.getByRole('button', { name: 'Fit with AI', exact: true })).toBeEnabled();
+  const image = page.getByAltText('Uploaded artwork preview');
+  const expectArtwork = async () => {
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight])).toEqual([1500, 600]);
+    // A broken image can still occupy the expected box. Check both colored ends in the actual rendering.
+    const { data, info } = await sharp(await image.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const pixel = (x: number) => (Math.floor(info.height / 2) * info.width + Math.floor(info.width * x)) * info.channels;
+    expect(data[pixel(0.08)]).toBeGreaterThan(200);
+    expect(data[pixel(0.08) + 2]).toBeLessThan(120);
+    expect(data[pixel(0.92)]).toBeLessThan(100);
+    expect(data[pixel(0.92) + 2]).toBeGreaterThan(200);
+  };
+  await expectArtwork();
+  await page.getByRole('button', { name: 'Delete selected artwork' }).click();
+  const notice = page.getByText('Artwork deleted', { exact: false });
+  await expect(notice).toBeVisible();
+  await page.getByRole('button', { name: /^Create with AI|^I need a design/ }).click();
+  const dialog = page.getByRole('dialog', { name: /Create professional print artwork/ });
+  await expect(dialog).toBeVisible();
+  await expect(notice).toBeHidden();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(image).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Undo delete' }).click();
+  await expectArtwork();
+});
