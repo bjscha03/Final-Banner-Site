@@ -183,6 +183,11 @@ const immutableChunks = [...headers.matchAll(/^(\/assets\/[^\n]+\.(?:js|css))\n 
   .map(match => match[1]).sort();
 assert(chunkPaths.length > 0 && JSON.stringify(immutableChunks) === JSON.stringify(chunkPaths),
   'Immutable JS/CSS header rules must match the exact files in dist/assets.');
+const preflightPaths = headers.split(/\n(?=\/)/)
+  .filter(rule => /^  Access-Control-Allow-Headers: \*$/im.test(rule))
+  .map(rule => rule.split('\n')[0]).sort();
+assert(JSON.stringify(preflightPaths) === JSON.stringify(chunkPaths.filter(file => file.endsWith('.js'))),
+  'Anonymous CORS preflight rules must match only the exact published JavaScript files.');
 const stylesheets = builtAssets.filter(name => name.endsWith('.css'));
 assert(stylesheets.length === 1, 'Expected one document stylesheet; route CSS must not be loaded asynchronously.');
 const stylePath = `/assets/${stylesheets[0]}`;
