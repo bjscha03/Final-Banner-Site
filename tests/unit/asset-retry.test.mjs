@@ -119,7 +119,54 @@ test('only complete build scripts and styles on first-party asset origins are in
 });
 
 const article = '/blog/banner-grommet-spacing-guide';
+const banner = '/google-ads-banner';
 const anonymous = { mode: 'cors', credentials: 'same-origin' };
+
+test('all 18 banner modules retry an interrupted body once on the original deploy', async () => {
+  const modules = [
+    'AIWorkspace', 'sitePolicies', 'HeroDeliveryStatus', 'SpecialtyDesigner', 'productLandingData',
+    'productContext', 'ProductVisual', 'useAutomaticFirstOrderDiscount', 'aiAnalytics', 'checkoutPaymentState',
+    'ProductionShippingBenefits', 'RealOrdersStrip', 'GoogleAdsBanner', 'grommets', 'specialtyDisplayPrice',
+    'useProductFirstOrderOffer', 'RealisticBannerPreview', 'LightProductHero',
+  ];
+  const calls = new Map();
+  const dispatch = worker(async (request, init) => {
+    const count = calls.get(request.url) || 0;
+    calls.set(request.url, count + 1);
+    if (!count) return new Response(new ReadableStream({
+      start(controller) { controller.error(new TypeError('interrupted after headers')); },
+    }), { status: 200 });
+    assert.equal(init.cache, 'reload');
+    return new Response('export default 1');
+  }, banner + '?product=banner');
+  await Promise.all(modules.map(async name => {
+    const url = deploy + '/assets/' + name + '-Ab_3-678.js';
+    const response = await dispatch(url, anonymous).result;
+    assert.equal(await response.text(), 'export default 1');
+    assert.equal(calls.get(url), 2);
+  }));
+});
+
+test('banner checks stay scoped to the page and anonymous deploy modules', async () => {
+  const script = '/assets/AIWorkspace-DfJnHaoZ.js';
+  for (const [path, url, options, checked] of [
+    [banner + '/', deploy + script, {}, true],
+    ['/checkout', deploy + script, {}, false],
+    [article, deploy + script, {}, false],
+    [banner, deploy + asset, {}, false],
+    [banner, deploy + '/assets/Checkout-DfJnHaoZ.js', {}, false],
+    [banner, site + script, {}, false],
+    [banner, deploy + script, { credentials: 'include' }, false],
+    [banner, deploy + script, { headers: new Headers({ Authorization: 'fixture' }) }, false],
+  ]) {
+    const response = new Response('export default 1');
+    const clone = test.mock.method(response, 'clone');
+    const { result } = worker(async () => response, path)(url, { ...anonymous, ...options });
+    assert.equal(await result, response);
+    assert.equal(clone.mock.callCount(), Number(checked));
+    assert.equal(await response.text(), 'export default 1');
+  }
+});
 
 test('only anonymous article modules on an article document are checked before delivery', async () => {
   for (const [path, url, options, checked] of [
@@ -144,7 +191,11 @@ test('only anonymous article modules on an article document are checked before d
 });
 
 test('large scripts continue streaming once the decoded byte limit is reached', { timeout: 5000 }, async () => {
-  for (const [file, limit] of [['index-DDZTlfaa.js', 64 * 1024], ['posts-Bz8RQUGN.js', 2 * 1024 * 1024]]) {
+  for (const [page, file, limit] of [
+    [article, 'index-DDZTlfaa.js', 64 * 1024],
+    [article, 'posts-Bz8RQUGN.js', 2 * 1024 * 1024],
+    [banner, 'SpecialtyDesigner-wIWvbin1.js', 384 * 1024],
+  ]) {
     let stream;
     const response = new Response(new ReadableStream({
       start(controller) {
@@ -153,7 +204,7 @@ test('large scripts continue streaming once the decoded byte limit is reached', 
       },
     }));
     const fetch = test.mock.fn(async () => response);
-    const { result } = worker(fetch, article)(deploy + '/assets/' + file, anonymous);
+    const { result } = worker(fetch, page)(deploy + '/assets/' + file, anonymous);
     assert.equal(await result, response);
     stream.enqueue(new Uint8Array([42]));
     stream.close();
