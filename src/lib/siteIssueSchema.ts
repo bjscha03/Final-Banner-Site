@@ -45,6 +45,40 @@ export function diagnosticText(value: unknown, limit = 1000): string {
     .replace(/[?&][^\s)]+/g, '[query]')
     .slice(0, limit);
 }
+// Only public, versioned build assets are eligible. Never store arbitrary URLs,
+// headers, query strings, raw fetch errors or customer upload paths in a trace.
+const traceLine = /^(?:(?:www\.)?bannersonthefly\.com|[a-f0-9]{24}--bannersonthefly\.netlify\.app) \/assets\/([\w.-]{1,131})-[\w-]{8}\.js (?:worker|warmup|refresh|resource) [123] (?:network|headers|body|complete|abort|limit|timeout|mime|error) (?:0|[1-9]\d?|[1-5]\d\d) (\?|0|[1-9]\d{0,15})$/;
+export function assetRecoveryDetails(input: unknown): SiteIssue['details'] {
+  const result: SiteIssue['details'] = {};
+  if (!input || typeof input !== 'object') return result;
+  const { swControlled, swVersion, routeOutcome, routeAttempts, assetTrace } = input as Record<string, unknown>;
+  if (typeof swControlled === 'boolean') result.swControlled = swControlled;
+  if (typeof swVersion === 'string' && /^(?:unknown|asset-retry-v\d{1,4})$/.test(swVersion)) result.swVersion = swVersion;
+  if (typeof routeOutcome === 'string' && /^(?:pending|ready|unavailable|left|reload_requested|reload_completed)$/.test(routeOutcome)) result.routeOutcome = routeOutcome;
+  if (typeof routeAttempts === 'string') {
+    const attempts = new Map<string, string>();
+    for (const line of routeAttempts.split('\n')) {
+      const match = /^([123]) (started|failed|timeout|ready|aborted)$/.exec(line);
+      if (!match) continue;
+      const previous = attempts.get(match[1]);
+      // Replaying an older snapshot cannot undo a failure or a late success.
+      if (!previous || previous === 'started' || match[2] === 'ready') attempts.set(match[1], match[2]);
+    }
+    if (attempts.size) result.routeAttempts = [...attempts].sort().map(pair => pair.join(' ')).join('\n');
+  }
+  if (typeof assetTrace === 'string') {
+    const lines = new Set<string>();
+    for (const line of assetTrace.split('\n')) {
+      const match = traceLine.exec(line);
+      if (!match || /\.\.|(?:^|[-.])(?:sk|pk|pi|cs|seti|pm)_|password|authorization|secret/i.test(match[1])) continue;
+      if (match[2] !== '?' && !Number.isSafeInteger(Number(match[2]))) continue;
+      lines.add(line);
+      if (lines.size === 80) break;
+    }
+    if (lines.size) result.assetTrace = [...lines].join('\n');
+  }
+  return result;
+}
 export function issueDetails(input: unknown): SiteIssue['details'] {
   const result: SiteIssue['details'] = {};
   if (!input || typeof input !== 'object') return result;
@@ -78,7 +112,7 @@ export function issueDetails(input: unknown): SiteIssue['details'] {
     const evidence = sanitizeScriptEvidence(values[key]);
     if (evidence !== undefined) result[key] = evidence;
   }
-  return result;
+  return Object.assign(result, assetRecoveryDetails(values));
 }
 export function deviceInfo(agent: string) {
   return {

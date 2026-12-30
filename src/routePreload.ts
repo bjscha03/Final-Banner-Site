@@ -1,3 +1,4 @@
+import { prepareRouteAssets } from './lib/coldRouteAssets';
 import { handleChunkFailureLocally, installChunkRecovery, isChunkLoadFailure } from './lib/chunkRecovery';
 
 // Start the active configurator download in parallel with the application
@@ -15,7 +16,10 @@ const recoverPreload = (error: unknown) => {
 async function preloadConfigurator() {
   // A speculative import could otherwise cache a rejection before the
   // mounted route gets a chance to use the worker.
+  if (!['/google-ads-banner', '/fall-festival-banners', '/halloween-banner', '/design'].includes(pathname)) return;
   if (window.__botfAssetRetryReady) await window.__botfAssetRetryReady;
+  if (pathname !== (window.location.pathname.replace(/\/+$/, '') || '/')) return;
+  await prepareRouteAssets();
   if (pathname !== (window.location.pathname.replace(/\/+$/, '') || '/')) return;
   if (pathname === '/google-ads-banner' || pathname === '/fall-festival-banners' || pathname === '/halloween-banner') {
     await import('./pages/GoogleAdsBanner');
