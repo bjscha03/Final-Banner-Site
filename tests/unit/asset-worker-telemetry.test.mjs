@@ -8,7 +8,7 @@ const site = 'https://bannersonthefly.com';
 const deploy = 'https://6b33cecd1f3082f3a57b4451--bannersonthefly.netlify.app';
 const article = '/assets/BlogPostPage-CHuLe73V.js';
 const other = '/assets/Design-AbCd12_3.js';
-const version = 'asset-retry-v3';
+const version = 'asset-retry-v4';
 
 function worker(fetch, lookup) {
   const listeners = {};
@@ -50,7 +50,7 @@ test('only the probing window gets the running worker version', () => {
   assert.deepEqual(messages, [{ type: 'bof-asset-worker-ready', version }]);
 });
 
-test('an interrupted article body records observed bytes, with only headers known on retry', async () => {
+async function assertInterruptedBody(page, path) {
   const first = new Response('partial');
   let reads = 0;
   // Deterministically expose one decoded chunk before the read rejects.
@@ -64,8 +64,9 @@ test('an interrupted article body records observed bytes, with only headers know
   const clone = test.mock.method(second, 'clone');
   const fetch = test.mock.fn(async () => second);
   fetch.mock.mockImplementationOnce(async () => first);
-  const { dispatch, messages } = worker(fetch);
-  const { response, notified } = dispatch();
+  const { dispatch, messages, client } = worker(fetch);
+  client.url = site + page;
+  const { response, notified } = dispatch(deploy + path);
   assert.equal(await response, second);
   await notified;
   assert.equal(fetch.mock.callCount(), 2);
@@ -73,10 +74,16 @@ test('an interrupted article body records observed bytes, with only headers know
   assert.equal(clone.mock.callCount(), 0);
   assert.equal(second.bodyUsed, false);
   assert.deepEqual(messages, [{
-    type: 'bof-asset-attempts', version, host: new URL(deploy).host, path: article,
+    type: 'bof-asset-attempts', version, host: new URL(deploy).host, path,
     attempts: [{ stage: 'body', status: 200, bytes: 7 }, { stage: 'headers', status: 200, bytes: null }],
   }]);
-});
+}
+
+test('an interrupted article body records observed bytes, with only headers known on retry', () =>
+  assertInterruptedBody('/blog/how-to-clean-vinyl-banner?private=unrelated', article));
+
+test('an interrupted banner module records observed bytes, with only headers known on retry', () =>
+  assertInterruptedBody('/google-ads-banner?product=banner', '/assets/AIWorkspace-DfJnHaoZ.js'));
 
 test('records EOF or the existing body limit, without delaying streamed responses', { timeout: 3000 }, async () => {
   const large = '/assets/index-AbCd12_3.js';

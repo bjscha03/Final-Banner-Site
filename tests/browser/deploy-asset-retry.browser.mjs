@@ -14,6 +14,7 @@ import { chromium, webkit } from '@playwright/test';
 
 const site = 'shop.test';
 const articlePath = '/blog/banner-grommet-spacing-guide';
+const bannerPath = '/google-ads-banner';
 const hosts = {
   A: 'aaaaaaaaaaaaaaaaaaaaaaaa--bannersonthefly.netlify.app',
   B: 'bbbbbbbbbbbbbbbbbbbbbbbb--bannersonthefly.netlify.app',
@@ -69,7 +70,7 @@ async function serveReleases() {
       return reply(failure.status, 'text/plain', 'Fixture failure');
     }
     if (host === site && resource === '/bof-asset-retry.js') return reply(200, 'application/javascript', worker);
-    if (host === site && (resource === '/' || resource === articlePath)) {
+    if (host === site && (resource === '/' || resource === articlePath || resource === bannerPath)) {
       return reply(200, 'text/html', `<input id="draft"><main></main>
         <script type="module" src="https://${hosts[release]}${assets(release, 'entry')}"></script>`);
     }
@@ -85,6 +86,8 @@ async function serveReleases() {
       };`);
     }
     if (resource === assets(release, 'article')) return js(`export { release } from './${filename(release, 'posts')}';`);
+    if (resource === assets(release, 'GoogleAdsBanner')) return js(`export { release } from './${filename(release, 'AIWorkspace')}';`);
+    if (resource === assets(release, 'AIWorkspace')) return js(`export const release = '${release}';`);
     if (resource === assets(release, 'BlogPostPage')) return js(`import './${filename(release, 'index')}';
       export { release } from './${filename(release, 'posts')}';`);
     if (resource === assets(release, 'index')) return js('export const ready = true;');
@@ -223,6 +226,29 @@ test('native module delivery across two releases', { timeout: 120_000 }, async t
     assert.equal(await statusOf(page, 'BlogPostPage'), 'rejected');
     assert.equal(fixture.count(hosts.A, assets('A', 'posts')), 2);
     assert.equal(fixture.count(site, articlePath), 1);
+  });
+
+  await t.test('interrupted 200 responses for the banner and its dependency recover before import rejects', async t => {
+    const page = await open(t, true, bannerPath + '?product=banner');
+    await page.locator('#draft').fill('unfinished design');
+    fixture.publishB();
+    const modules = ['GoogleAdsBanner', 'AIWorkspace'];
+    for (const name of modules) fixture.fail(hosts.A, assets('A', name), 'truncated', 1);
+    assert.equal(await statusOf(page, 'GoogleAdsBanner'), 'A');
+    for (const name of modules) {
+      assert.equal(fixture.count(hosts.A, assets('A', name)), 2);
+      assert.equal(fixture.count(hosts.B, assets('B', name)), 0);
+    }
+    assert.equal(fixture.count(site, bannerPath), 1);
+    assert.equal(await page.locator('#draft').inputValue(), 'unfinished design');
+  });
+
+  await t.test('a repeatedly interrupted banner dependency rejects after one retry', async t => {
+    const page = await open(t, true, bannerPath);
+    fixture.fail(hosts.A, assets('A', 'AIWorkspace'), 'truncated');
+    assert.equal(await statusOf(page, 'GoogleAdsBanner'), 'rejected');
+    assert.equal(fixture.count(hosts.A, assets('A', 'AIWorkspace')), 2);
+    assert.equal(fixture.count(site, bannerPath), 1);
   });
 
   await t.test('does not repeat external scripts, APIs, writes or document navigations', async t => {
