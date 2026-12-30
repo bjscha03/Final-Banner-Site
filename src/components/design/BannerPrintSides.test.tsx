@@ -19,6 +19,7 @@ function Builder({ savedMaterial }: { savedMaterial?: MaterialKey }) {
     <output data-material>{material}</output>
     <output data-query>{location.search}</output>
     <button onClick={() => setMaterial('mesh')}>Choose mesh</button>
+    <button onClick={() => navigate('/design?product=banner&material=18oz')}>Open premium link</button>
     <button onClick={() => navigate('/design?product=banner&sides=double')}>Open double-sided link</button>
   </>;
 }
@@ -38,6 +39,42 @@ function mount(path = '/design', savedMaterial?: MaterialKey) {
 }
 
 describe('unified banner printing choice', () => {
+  it.each(['13oz', '15oz', '18oz', 'mesh'])('opens a %s material link and remembers it across side changes', (key) => {
+    const page = mount(`/design?product=banner&material=${key}`);
+    try {
+      expect(page.material()).toBe(key);
+      page.choose('double');
+      expect(page.material()).toBe('18oz_double');
+      page.choose('single');
+      expect(page.material()).toBe(key);
+    } finally { page.close(); }
+  });
+
+  it.each(['unknown', '18oz_double', ''])('ignores unsupported single-sided material %s', (key) => {
+    const page = mount(`/design?material=${key}`);
+    try { expect(page.material()).toBe('13oz'); } finally { page.close(); }
+  });
+
+  it('respects double-sided links, manual overrides and later material navigation', () => {
+    const page = mount('/design?product=banner&material=15oz&sides=double');
+    try {
+      expect(page.material()).toBe('18oz_double');
+      page.choose('single');
+      expect(page.material()).toBe('15oz');
+      page.button('Choose mesh');
+      page.choose('double');
+      page.choose('single');
+      expect(page.material()).toBe('mesh');
+      page.button('Open premium link');
+      expect(page.material()).toBe('18oz');
+    } finally { page.close(); }
+  });
+
+  it('restores saved artwork material ahead of a conflicting material link', () => {
+    const page = mount('/design?material=mesh&editItem=saved-banner', '18oz');
+    try { expect(page.material()).toBe('18oz'); } finally { page.close(); }
+  });
+
   it('defaults to single-sided and restores the prior single-sided material when toggled back', () => {
     const page = mount('/design?width=48&height=24&utm_source=email');
     try {
