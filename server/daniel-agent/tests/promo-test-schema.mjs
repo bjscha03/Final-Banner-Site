@@ -14,9 +14,11 @@ export async function installPromoFixture(db) {
       expires_at timestamptz NOT NULL,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),
       used_by_email text[] DEFAULT ARRAY[]::text[],max_uses_per_customer integer DEFAULT 1,max_total_uses integer,
       email text,campaign text,discount_scope text DEFAULT 'order',eligible_cart_item_ids jsonb,
-      max_discount_amount_cents integer,activated_at timestamptz);
+      max_discount_amount_cents integer,activated_at timestamptz,
+      CONSTRAINT discount_codes_discount_scope_check CHECK (discount_scope IN ('order', 'recovery_qualifying_banner_lines')));
   `);
   await db.exec(await fs.readFile(new URL('../../../migrations/049_outreach_business_codes.sql',import.meta.url),'utf8'));
   const schoolSchema=await fs.readFile(new URL('../../../migrations/051_school_season_codes.sql',import.meta.url),'utf8');
   await db.exec(schoolSchema.replace(/\bnow\s*\(\s*\)/gi,'daniel_test.clock_now()'));
+  await db.exec(await fs.readFile(new URL('../../../migrations/052_school_discount_scope.sql',import.meta.url),'utf8'));
 }
