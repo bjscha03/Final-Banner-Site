@@ -1,5 +1,5 @@
 import { availableSpecialtyProducts, specialtyCategories } from '@/lib/specialtyProducts';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Mail, MapPin, Linkedin, Send, CheckCircle, AlertCircle } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
 import ScrollToTopLink from '@/components/ScrollToTopLink';
@@ -8,7 +8,13 @@ const Footer: React.FC = () => {
   const [email, setEmail] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const [copyrightYear, setCopyrightYear] = useState<number | null>(null);
   const { toast } = useToast();
+
+  // Prerendered catalog pages can outlive the year in which they were built.
+  useEffect(() => {
+    setCopyrightYear(new Date().getFullYear());
+  }, []);
 
   const handleNewsletterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,7 +252,7 @@ const Footer: React.FC = () => {
         <div className="mt-12 border-t border-white/10 pt-7">
           <div className="flex flex-col md:flex-row justify-between items-center">
             <p className="text-slate-400 text-sm">
-              © {new Date().getFullYear()}. All rights reserved.
+              {copyrightYear && `© ${copyrightYear}. `}All rights reserved.
             </p>
             <div className="mt-4 flex flex-col items-center gap-2 text-center sm:flex-row sm:flex-wrap sm:justify-center sm:gap-x-6 md:mt-0 md:justify-end md:text-left">
               <span className="text-slate-400 text-sm">Online ordering · Nationwide shipping</span>
