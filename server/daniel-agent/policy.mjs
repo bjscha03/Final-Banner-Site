@@ -16,9 +16,12 @@ export function easternDate(now) {
   return new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
 }
 export function easternBusinessDay(now) {
-  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',hourCycle:'h23'}).formatToParts(now);
-  const day=parts.find(p=>p.type==='weekday')?.value,hour=Number(parts.find(p=>p.type==='hour')?.value);
-  return day!=='Sat' && day!=='Sun' && hour>=8 && hour<20;
+  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',hourCycle:'h23'}).formatToParts(now);
+  const hour=Number(parts.find(p=>p.type==='hour')?.value);
+  // Seven days a week (Brandon's order, Jan 2, 2027): only the 08:00-20:00
+  // ET clock gates sending now; the weekday exclusion is gone. The name is
+  // kept because discovery, the watchdog and the send guard all share it.
+  return hour>=8 && hour<20;
 }
 export function eligibleSend({contact,kind,now=new Date(),sentToday=0,unansweredFollowups=0,lastFollowupAt,verifiedSource,providerAllowed=true,limits={}}) {
   if(!providerAllowed)return {ok:false,reason:'provider_blocked'};

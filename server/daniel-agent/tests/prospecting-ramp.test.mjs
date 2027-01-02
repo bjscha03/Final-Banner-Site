@@ -33,7 +33,7 @@ async function setClock(t,value){t.mock.timers.setTime(+new Date(value));await f
 async function prior(p){const m=await saveDraft(sql,{contact_id:p.contact_id,kind:'intro',subject:'Reusable event entrance banner',body:'Previous actual fixture invitation'},'test');await sql`UPDATE daniel_sales.messages SET status='simulated',thread_key=${'fixture-'+p.contact_id},rfc_message_id=${'<parent-'+p.contact_id+'@test>'},updated_at='2026-10-01' WHERE id=${m.id}`;return m;}
 
 test('acceptance: migration is registered and exposes manual replies, independent bumps, 25/15 and 15-minute discovery',async()=>{
- assert.deepEqual(MIGRATION_FILES.slice(-6),['008_schools_campaign.sql','009_wave1_owner_review.sql','010_demand_calendar.sql','011_runtime_grants.sql','012_schools_and_corporate.sql','013_business_release.sql']);
+ assert.deepEqual(MIGRATION_FILES.slice(-7),['008_schools_campaign.sql','009_wave1_owner_review.sql','010_demand_calendar.sql','011_runtime_grants.sql','012_schools_and_corporate.sql','013_business_release.sql','014_dispatch_every_day.sql']);
  const s=await settings(),snapshot=controlsSnapshot(s);
  assert.equal(configurationReady(s),true);assert.equal(s.auto_reply,false);assert.equal(s.reply_mode,'manual_only');assert.equal(s.auto_followup,true);
  assert.equal(snapshot.introDailyLimit,25);assert.equal(snapshot.followupDailyLimit,15);assert.equal(snapshot.discoveryIntervalMinutes,15);assert.equal(snapshot.discoveryDailyLimit,48);
@@ -88,14 +88,19 @@ test('acceptance: missed slots do not accumulate into a burst and boundary slots
  await setClock(t,'2026-11-03T18:15:00Z');assert.equal((await sql`SELECT * FROM daniel_sales.claim_message(${b.id},25)`).length,0);
  await setClock(t,'2026-11-03T18:24:00Z');assert.equal((await sql`SELECT * FROM daniel_sales.claim_message(${b.id},25)`).length,1);
 });
-test('acceptance: database itself rejects weekends and times outside the Eastern window including controlled claims',async t=>{
+test('acceptance: database rejects times outside the Eastern window but accepts weekends inside it, including controlled claims',async t=>{
  const m=await queue(await prospect());await sql`UPDATE daniel_sales.messages SET due_at='2026-10-01',approved_at='2026-10-01' WHERE id=${m.id}`;
  const [c]=await sql`SELECT email FROM daniel_sales.contacts WHERE id=${m.contact_id}`;
- for(const date of ['2026-11-03T12:59:59Z','2026-11-04T01:00:00Z','2026-11-07T17:00:00Z','2026-11-08T17:00:00Z']){
+ for(const date of ['2026-11-03T12:59:59Z','2026-11-04T01:00:00Z']){
   await setClock(t,date);assert.equal((await sql`SELECT * FROM daniel_sales.claim_message(${m.id},25)`).length,0);
   assert.equal((await sql`SELECT * FROM daniel_sales.claim_test_message(${m.id},25,${c.email})`).length,0);
  }
- await setClock(t,'2026-11-09T13:00:00Z');assert.equal((await sql`SELECT * FROM daniel_sales.claim_message(${m.id},25)`).length,1);
+ // Saturday and Sunday inside 08:00-20:00 ET dispatch like any other day
+ // (Brandon's order, Jan 2, 2027; migration 014).
+ await setClock(t,'2026-11-07T17:00:00Z');assert.equal((await sql`SELECT * FROM daniel_sales.claim_message(${m.id},25)`).length,1);
+ const m2=await queue(await prospect());await sql`UPDATE daniel_sales.messages SET due_at='2026-10-01',approved_at='2026-10-01' WHERE id=${m2.id}`;
+ const [c2]=await sql`SELECT email FROM daniel_sales.contacts WHERE id=${m2.contact_id}`;
+ await setClock(t,'2026-11-08T17:00:00Z');assert.equal((await sql`SELECT * FROM daniel_sales.claim_test_message(${m2.id},25,${c2.email})`).length,1);
 });
 test('acceptance: discovery provides 48 unique eligible slots instead of 12 hourly opportunities',async()=>{
  const s=await settings(),slots=new Set();

@@ -34,11 +34,13 @@ test('every rendered commercial signature and daily report uses the verified add
  assert.equal(BUSINESS_ADDRESS,'PO Box 368, Crestwood, KY 40014');
  for(const html of [renderSignature(),renderReport({date:'2026-10-21',pendingApprovals:0,uncertain:0},{accounts:[]})]){assert.ok(html.includes(BUSINESS_ADDRESS));assert.ok(!html.includes('PO Box '+String(370-1)));}
 });
-test('daily email respects Eastern 8 PM, weekdays and daylight saving',()=>{
+test('daily email respects Eastern 8 PM and daylight saving, seven days a week',()=>{
  assert.equal(reportDue(new Date('2026-10-22T00:00:00Z')),true);
  assert.equal(reportDue(new Date('2026-10-21T23:59:00Z')),false);
  assert.equal(reportDue(new Date('2026-12-02T01:00:00Z')),true);
- assert.equal(reportDue(new Date('2026-10-25T00:00:00Z')),false);
+ // Saturday 2026-10-24 20:00 ET: the report is due on weekends too
+ // (seven-day dispatch, Jan 2, 2027).
+ assert.equal(reportDue(new Date('2026-10-25T00:00:00Z')),true);
 });
 test('sender verification rejects missing and unverified aliases',async()=>{
  await assert.rejects(verifySender('token',async()=>({sendAs:[]})));

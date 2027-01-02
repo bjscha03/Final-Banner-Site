@@ -170,6 +170,8 @@ export async function dispatch(
         && (ownerReviewed || recoveryEligibility(m,currentSettings,knowledge).ok);
       // Recheck the policy after the atomic claim. For owner approvals the
       // exact claimed copy and recipient must still match the live review.
+      // Send window: 08:00-20:00 ET, seven days a week (Brandon's order,
+      // Jan 2, 2027; migration 014 dropped the matching database gate).
       const [valid] = holidayOwner ? await holidayFinalCheck(sql,holidayOwner,m,recipient) : await sql`
         SELECT c.id FROM daniel_sales.contacts c
         JOIN daniel_sales.messages live ON live.contact_id=c.id
@@ -198,7 +200,6 @@ export async function dispatch(
               s.required_draft_contract=${m.ai_metadata?.generation_contract || null}
               AND ${m.ai_metadata?.knowledge_version || null}=(SELECT version FROM daniel_sales.knowledge ORDER BY created_at DESC LIMIT 1)
             ) END
-          AND extract(isodow FROM clock_timestamp() AT TIME ZONE 'America/New_York')<=5
           AND (clock_timestamp() AT TIME ZONE 'America/New_York')::time>=time '08:00'
           AND (clock_timestamp() AT TIME ZONE 'America/New_York')::time<time '20:00'`;
       if (m.kind==='reply' || m.kind!==item.kind || !sendKindAllowed(currentSettings,m.kind) || currentSettings.auto_reply!==false || !valid || !contentAllowed) {
