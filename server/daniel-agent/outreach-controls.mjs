@@ -26,9 +26,10 @@ export function automationEnabled(settings={},kind){
 export function sendKindAllowed(settings={},kind){return automationEnabled(settings,kind);}
 export function easternWindow(now=new Date()){
  const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
- const day=p.find(x=>x.type==='weekday').value;
  const elapsed=Number(p.find(x=>x.type==='hour').value)*60+Number(p.find(x=>x.type==='minute').value)-480;
- return {open:day!=='Sat'&&day!=='Sun'&&elapsed>=0&&elapsed<720,elapsedMinutes:elapsed};
+ // Seven days a week (Brandon's order, Jan 2, 2027): the window is the
+ // 08:00-20:00 ET clock only; weekends dispatch like any other day.
+ return {open:elapsed>=0&&elapsed<720,elapsedMinutes:elapsed};
 }
 export function pacedAllowance(settings={},kind,now=new Date()){
  const cap=dailyLimit(settings,kind),window=easternWindow(now);

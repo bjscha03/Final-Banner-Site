@@ -20,8 +20,10 @@ test('daily global caps are 25 introductions and 15 follow-ups, with lower setti
   assert.equal(eligibleSend({...base,sentToday:2,limits:{intro_daily_limit:2,followup_daily_limit:2}}).reason,'daily_cap');
  }
 });
-test('weekends do not send',()=>{
- assert.equal(eligibleSend({contact,kind:'intro',now:new Date('2026-10-25T14:00:00Z'),verifiedSource:true}).ok,false);
+test('weekends send inside the Eastern window',()=>{
+ // Sunday 2026-10-25 14:00Z is 10:00 ET — inside 08:00-20:00, and dispatch
+ // runs seven days a week since Jan 2, 2027.
+ assert.equal(eligibleSend({contact,kind:'intro',now:new Date('2026-10-25T14:00:00Z'),verifiedSource:true}).ok,true);
 });
 test('replies and repeated followups are suppressed',()=>{
  assert.equal(eligibleSend({contact:{...contact,replied:true},kind:'followup',now:monday,verifiedSource:true}).reason,'reply_received');

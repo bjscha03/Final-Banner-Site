@@ -7,8 +7,10 @@ import { sendGmail, gmailRequest, listGmail } from './gmail.mjs';
 import { BOF_SENDER, REPORT_RECIPIENT, BUSINESS_ADDRESS, verifySender } from './identity.mjs';
 import { escapeHtml as esc } from './validation.mjs';
 export function reportDue(now) {
- const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',hourCycle:'h23'}).formatToParts(now);
- return !['Sat','Sun'].includes(p.find(x=>x.type==='weekday').value) && Number(p.find(x=>x.type==='hour').value)>=20;
+ const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',hourCycle:'h23'}).formatToParts(now);
+ // The daily report goes out seven days a week (Jan 2, 2027), matching
+ // seven-day dispatch; it is due from 20:00 ET.
+ return Number(p.find(x=>x.type==='hour').value)>=20;
 }
 export function renderReport(data, details, preview=false) {
  const labels={newProspects:'New qualified prospects',introductions:'Initial emails accepted by Gmail',followups:'Follow-ups accepted by Gmail',repliesSent:'Replies sent',received:'Incoming replies',interested:'Interested accounts',quoteRequests:'Quote requests',openOpportunities:'Open sales opportunities'};
